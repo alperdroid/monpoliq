@@ -43,7 +43,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
   skipped by the frozen backfill, are not speaker-calibrated and do not count in speaker baselines.
 - Do not change weights, tiers, decay, the 10% speaker cap or the policy anchor
-  (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts).
+  (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts). Chairs/Presidents and their
+  deputies are exempt from the cap (CHAIR_NAMES, same list in both files), including those since 2015:
+  Yellen, Draghi, Fischer, Clarida, Constâncio (decided 2026-10). Add a new chair or vice chair there.
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the policy anchor and the rate facts in the
   predictions prompt (currentPolicyRate()). Predictions, alerts and the Dashboard all read publishedIndex().

@@ -17,11 +17,14 @@ export interface CalibratableItem {
   policy_dimensions?: Record<string, unknown> | null;
 }
 
-// Fed Chair (Powell until 22 May 2026, then Warsh) and ECB President (Lagarde), by the item's date.
+// Fed Chair (Yellen to 3 Feb 2018, Powell until 22 May 2026, then Warsh) and ECB President
+// (Draghi to 31 Oct 2019, then Lagarde), by the item's date.
 const CHAIRS: { re: RegExp; from?: string; until?: string }[] = [
-  { re: /powell/i, until: '2026-05-22' },
+  { re: /yellen/i, from: '2014-02-03', until: '2018-02-03' },
+  { re: /powell/i, from: '2018-02-03', until: '2026-05-22' },
   { re: /warsh/i, from: '2026-05-22' },
-  { re: /lagarde/i },
+  { re: /draghi/i, from: '2011-11-01', until: '2019-11-01' },
+  { re: /lagarde/i, from: '2019-11-01' },
 ];
 const isChair = (speaker: string, date: string) =>
   CHAIRS.some(c => c.re.test(speaker) && (!c.from || date >= c.from) && (!c.until || date < c.until));

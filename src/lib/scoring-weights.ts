@@ -97,7 +97,10 @@ export interface Aggregate {
   half_life_days: number;
 }
 
-const CHAIR_NAMES = /powell|warsh|lagarde|chair|president|jefferson|de guindos|vuj[cč]i[cć]/i;
+// Chairs/Presidents and their deputies, current and since 2015: Yellen (Fed Chair to 3 Feb 2018), Draghi (ECB
+// President to 31 Oct 2019), Fed Vice Chairs Fischer (2014–2017) and Clarida (2018–2022), ECB Vice-President
+// Constâncio (to 31 May 2018). Brainard is not listed: a name rule would also exempt her years as a governor.
+const CHAIR_NAMES = /powell|warsh|lagarde|chair|president|jefferson|de guindos|vuj[cč]i[cć]|yellen|draghi|fischer|clarida|const[aâ]ncio/i;
 
 function speakerOf(title: string): string | null {
   const t = (title || '').trim();
