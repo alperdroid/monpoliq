@@ -40,6 +40,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   null, never estimated. Cached 4h in analysis_cache.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
+  It covers every seat held since 2015 (former members from official sources, HISTORY_VERIFIED); a person
+  who held two seats has one entry per seat, and speakerOf() attributes by the seat held on the item's
+  date (servedOn: since ≤ date < until). Give a new member a `since` date. The Speakers page lists former
+  members on demand from the full history (getCommunicationHistory).
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
   skipped by the frozen backfill, are not speaker-calibrated and do not count in speaker baselines.
 - Do not change weights, tiers, decay, the 10% speaker cap or the policy anchor

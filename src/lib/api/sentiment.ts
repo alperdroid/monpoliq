@@ -143,6 +143,20 @@ export async function getCachedSentimentItems(bank?: 'FED' | 'ECB', sinceDays: n
   });
 }
 
+/** Communications back to 2015 with the columns speaker views need (former members on the Speakers page). */
+export type CommunicationHistoryItem = Pick<SentimentItem, 'bank' | 'source' | 'title' | 'item_date' | 'net_score' | 'label'>;
+
+export async function getCommunicationHistory(): Promise<CommunicationHistoryItem[]> {
+  return allPages<CommunicationHistoryItem>((from, to) => supabase
+    .from('sentiment_items')
+    .select('bank,source,title,item_date,net_score,label')
+    .eq('is_statistical', false)
+    .gte('item_date', '2015-01-01')
+    .order('item_date', { ascending: false })
+    .order('id', { ascending: true })
+    .range(from, to));
+}
+
 /** Columns the monthly index needs (scoring-weights WeightableItem), for every scored item back to 2015. */
 export type IndexHistoryItem = Pick<SentimentItem, 'bank' | 'source' | 'title' | 'item_date' | 'net_score' | 'is_statistical' | 'label' | 'stat_weight'>;
 

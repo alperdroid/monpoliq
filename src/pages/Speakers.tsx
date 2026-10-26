@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Search, User } from 'lucide-react';
 import { getCommunicationItems, getCachedSentimentItems, type SentimentItem } from '@/lib/api/sentiment';
 import { SpeakerDNAPanel } from '@/components/speakers/SpeakerDNA';
+import { FormerMembers } from '@/components/speakers/FormerMembers';
 import { currentMembers, speakerOf, ROSTER_VERIFIED } from '@/data/committee-roster';
 
 /** Current members of the two committees (verified roster); metrics are computed from real items. */
@@ -89,7 +90,7 @@ const Speakers = () => {
         <div>
           <h1 className="text-lg font-semibold">Speaker Intelligence</h1>
           <p className="text-xs text-muted-foreground mt-1">
-            Current committee members only (roster verified {ROSTER_VERIFIED}).
+            Current committee members (roster verified {ROSTER_VERIFIED}); former members since 2015 below.
           </p>
         </div>
 
@@ -178,6 +179,8 @@ const Speakers = () => {
           </div>
         ))}
       </div>
+
+      <FormerMembers bankFilter={bankFilter} searchQuery={searchQuery} />
     </div>
   );
 };
