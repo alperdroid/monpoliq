@@ -24,7 +24,7 @@ export function DataSurprisePanel({ items, asOf }: { items: Item[]; asOf: string
       icon={Gauge}
       title="9 · Data surprise"
       what="How the latest release of each economic series compares with its own previous print, scaled by that series' usual month-to-month change. Separate from the index, which reads the level of each release: steady high inflation is hawkish for the index but no surprise here."
-      read="How to read it: +1 is a strongly hotter-than-trend print, −1 strongly cooler; the headline weights each series once by importance, like the index's data channel. Market prices are left out."
+      read="How to read it: +1 is a strongly hotter-than-trend print, −1 strongly cooler; the headline weights each series once by importance, like the index's data channel. The 10Y–2Y curve spread is left out."
       right={
         <Tabs value={bank} onValueChange={v => setBank(v as Bank)}>
           <TabsList className="h-7">

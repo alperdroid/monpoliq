@@ -71,8 +71,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   estimates and say so.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
-- Data channel of the index (statsAggregate in BOTH scoring-weights files; decided Nov 2026): economic releases only
-  (MARKET_SERIES, the FRED breakeven and 10Y-2Y spread, are left out), each series once at its latest print in the
+- Data channel of the index (statsAggregate in BOTH scoring-weights files; decided Nov 2026): economic releases plus the
+  5-year breakeven (MARKET_SERIES, only the 10Y-2Y spread, is left out), each series once at its latest print in the
   60-day window (latestDataPrints, dataSeriesKey), weighted by stat_weight, with no recency decay inside the window.
   Each release is scored by its LEVEL (sv thresholds / ss()). ScoreAttribution and the Statistical Data card use it.
 - Statistical surprise (_shared/consensus-surprise.ts, surpriseOf/applyTrendSurprise): each print vs the previous

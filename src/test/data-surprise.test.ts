@@ -25,8 +25,8 @@ describe('data surprise', () => {
     expect(s.prints[0].score).toBeGreaterThan(0);
   });
 
-  it('leaves out market prices and series without enough history, and keeps a monthly history', () => {
-    const s = dataSurprise([...cpi, print('2026-10-10', 'CPI YoY', 3.4), print('2026-10-20', '5Y Breakeven Inflation', 2.9, 2), print('2026-10-20', 'New Series', 1)], 'FED', '2026-10-31', 60, 6);
+  it('leaves out the curve spread and series without enough history, and keeps a monthly history', () => {
+    const s = dataSurprise([...cpi, print('2026-10-10', 'CPI YoY', 3.4), print('2026-10-20', '10Y-2Y Spread', 0.4, 1), print('2026-10-20', 'New Series', 1)], 'FED', '2026-10-31', 60, 6);
     expect(s.prints.map(p => p.metric)).toEqual(['CPI YoY']);
     expect(s.history).toHaveLength(6);
     expect(s.history[s.history.length - 1].date).toBe('2026-10-31');

@@ -206,7 +206,7 @@ function StatScoreCard({ bank, label, score }: {
             {score.avg > 0 ? '+' : ''}{score.avg.toFixed(3)}
           </p>
           <p className="text-[10px] text-muted-foreground">{score.label}</p>
-          <p className="text-[10px] text-muted-foreground">{score.count} series, latest print each (market prices excluded)</p>
+          <p className="text-[10px] text-muted-foreground">{score.count} series, latest print each (curve spread excluded)</p>
         </div>
       )}
     </div>

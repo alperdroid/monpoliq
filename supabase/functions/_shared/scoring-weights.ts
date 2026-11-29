@@ -320,19 +320,20 @@ export function weightedAggregate(sub: WeightableItem[], bank?: string, now: Dat
 }
 
 // ── The data channel ──
-// Economic releases only: market prices (the FRED breakeven and curve-spread series) are not data
-// about the economy, and the app compares tone with market pricing separately. Each series counts once,
+// Economic releases, plus the 5-year breakeven (market inflation expectations, which central banks
+// watch as data). The 10Y-2Y curve spread is left out: it is market pricing of policy itself, which the
+// app compares with tone separately. Each series counts once,
 // at its latest print in the window: a monthly CPI print is the current information until the next one,
 // and daily or weekly series would otherwise outvote it by sheer count. Weighted by the series'
 // importance (stat_weight), with no recency decay inside the window.
-export const MARKET_SERIES = ['5Y Breakeven Inflation', '10Y-2Y Spread'];
+export const MARKET_SERIES = ['10Y-2Y Spread'];
 
 /** One key per data series (surveys, and items without a metric, are their own series). */
 export function dataSeriesKey(i: WeightableItem): string {
   return i.stat_metric && i.stat_metric !== 'Survey' ? `${i.bank}|${i.stat_metric}` : `${i.bank}|${i.source}|${i.title}`;
 }
 
-/** The latest scored print of each economic series among `items` (market series left out). */
+/** The latest scored print of each data series among `items` (MARKET_SERIES left out). */
 export function latestDataPrints<T extends WeightableItem>(items: T[]): T[] {
   const latest = new Map<string, T>();
   for (const i of items) {
