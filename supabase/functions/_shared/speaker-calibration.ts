@@ -44,6 +44,31 @@ export function extractSpeaker(title: string): string | null {
   return null;
 }
 
+const ROLE = String.raw`(?:Chair(?:man)?|Vice Chair(?: for Supervision)?|Governor|President)`;
+const SUFFIX = /^(jr\.?|sr\.?|ii|iii)$/i;
+
+/**
+ * The speaker of a communication, as one key per person: the surname, lower case.
+ * Reads "Name: Title" (ECB, BIS, regional Fed sites), the Fed Board's "Surname, Title" (source
+ * 'Fed Speech') and "… by Chair/Governor Name …" titles, so one member's items share one baseline
+ * whatever the feed ("Philip R. Lane" and "Philip Lane", "Chair Powell" and "Powell").
+ */
+export function speakerKey(title: string, source = ''): string | null {
+  const t = (title || '').trim();
+  let name: string | null = null;
+  const role = t.match(new RegExp(String.raw`\bby ${ROLE}\s+((?:[\p{Lu}][\p{L}.'-]*\s*){1,4})`, 'u'));
+  if (role) name = role[1];
+  else if (/^fed speech$/i.test(source)) {
+    const m = t.match(/^([\p{Lu}][\p{L}'-]+(?: [\p{Lu}][\p{L}'-]+)?), /u);
+    if (m) name = m[1];
+  }
+  if (!name) name = extractSpeaker(t);
+  if (!name) return null;
+  const words = name.replace(new RegExp(String.raw`^${ROLE}\s+`, 'u'), '').trim().split(/\s+/).filter(w => !SUFFIX.test(w));
+  const last = words[words.length - 1]?.replace(/[.,]+$/, '');
+  return last && last.length >= 2 ? last.toLowerCase() : null;
+}
+
 export interface SpeakerBaseline {
   speaker: string;
   mean: number;
@@ -52,7 +77,7 @@ export interface SpeakerBaseline {
 }
 
 /** A stored communication for baselines: its title, its uncalibrated score and its Layer-1 relevance. */
-export interface BaselineRow { title: string; raw: number; relevance?: string | null }
+export interface BaselineRow { title: string; raw: number; relevance?: string | null; source?: string | null }
 
 /** The uncalibrated score of a stored row: raw_score when the row was calibrated, else net_score. */
 export function rawScoreOf(netScore: number, pd: { raw_score?: unknown; calibrated_score?: unknown } | null | undefined): number {
@@ -66,9 +91,8 @@ export function baselinesFrom(rows: BaselineRow[]): Map<string, SpeakerBaseline>
   const buckets = new Map<string, number[]>();
   for (const r of rows) {
     if (r.relevance === 'operational') continue;   // never scored: not part of anyone's tone
-    const sp = extractSpeaker(r.title);
-    if (!sp) continue;
-    const key = sp.toLowerCase();
+    const key = speakerKey(r.title, r.source ?? '');
+    if (!key) continue;
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key)!.push(Number(r.raw) || 0);
   }
@@ -94,13 +118,13 @@ export async function loadSpeakerBaselines(
 ): Promise<Map<string, SpeakerBaseline>> {
   try {
     const resp = await fetch(
-      `${sbUrl}/rest/v1/sentiment_items?select=title,net_score,relevance:policy_dimensions->>relevance,raw:policy_dimensions->>raw_score,cal:policy_dimensions->>calibrated_score&bank=eq.${bank}&is_statistical=eq.false&order=item_date.desc&limit=1500`,
+      `${sbUrl}/rest/v1/sentiment_items?select=title,source,net_score,relevance:policy_dimensions->>relevance,raw:policy_dimensions->>raw_score,cal:policy_dimensions->>calibrated_score&bank=eq.${bank}&is_statistical=eq.false&order=item_date.desc&limit=1500`,
       { headers: { Authorization: 'Bearer ' + sbKey, apikey: sbKey } },
     );
     if (!resp.ok) return new Map();
-    const rows: { title: string; net_score: number; relevance: string | null; raw: string | null; cal: string | null }[] = await resp.json();
+    const rows: { title: string; source: string | null; net_score: number; relevance: string | null; raw: string | null; cal: string | null }[] = await resp.json();
     return baselinesFrom(rows.map(r => ({
-      title: r.title, relevance: r.relevance,
+      title: r.title, source: r.source, relevance: r.relevance,
       raw: rawScoreOf(Number(r.net_score) || 0, { raw_score: r.raw == null ? undefined : Number(r.raw), calibrated_score: r.cal == null ? undefined : Number(r.cal) }),
     })));
   } catch (e) {
@@ -122,9 +146,9 @@ export function calibrateItem<T extends CalibratableItem>(
   // Layer 1 set this aside as non-policy and never scored it; calibrating its placeholder 0 would
   // invent a signal from the speaker's usual tone alone.
   if ((it.policy_dimensions as { relevance?: string } | null | undefined)?.relevance === 'operational') return it;
-  const speaker = extractSpeaker(it.title);
+  const speaker = speakerKey(it.title, it.source);
   if (!speaker) return it;
-  const base = baselines.get(speaker.toLowerCase());
+  const base = baselines.get(speaker);
   if (!base) return it;
 
   const wRaw = isChair(speaker, it.item_date || '') ? 0.75 : 0.6;

@@ -46,7 +46,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   press-conference prepared vs Q&A, minutes/accounts vs presser, Beige Book districts) come from sentiment-analysis
   mode 'text-signals' (admin; _shared/text-signals.ts) and are stored in analysis_cache 'text-signals'/'latest'.
 - Speaker calibration uses baselines of UNCALIBRATED scores (rawScoreOf: raw_score when calibrated). The stored
-  history is brought in line by sentiment-analysis mode 'recalibrate-history' (admin; dry run unless apply; paged).
+  history is brought in line by sentiment-analysis mode 'recalibrate-history' (admin; dry run unless apply; paged), which
+  also clears calibration fields left on operational rows. Speakers are keyed by surname (speakerKey(title, source)):
+  "Name: Title", the Fed Board's "Surname, Title" (source 'Fed Speech') and "… by Chair/Governor Name …" titles.
 - ECB history before the live feeds (2017 on) comes from sentiment-analysis mode 'backfill-ecb-history' (admin; dry run
   unless apply; paged per year; _shared/ecb-history.ts): the ECB's yearly index pages (Executive Board speeches and
   interviews, which end mid-2024; decisions, press conferences, accounts) and the ECB's all-speeches CSV for every year:
@@ -110,6 +112,6 @@ deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      
 deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     (16/16)
 deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (7/7)
-deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (6/6)
+deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (14/14)
 deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (23/23)
 deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (12/12)

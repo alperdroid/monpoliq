@@ -2388,10 +2388,20 @@ async function recalibrateHistory(bank: string, sbUrl: string, sbKey: string, ap
     if (page.length < 1000) break;
   }
   const raw = (r: Row) => rawScoreOf(Number(r.net_score) || 0, r.policy_dimensions);
-  const baselines = baselinesFrom(rows.map(r => ({ title: r.title, raw: raw(r), relevance: r.policy_dimensions?.relevance ?? null })));
+  const baselines = baselinesFrom(rows.map(r => ({ title: r.title, source: r.source, raw: raw(r), relevance: r.policy_dimensions?.relevance ?? null })));
   const changes: { id: string; date: string; title: string; from: number; to: number; body: Record<string, unknown> }[] = [];
   for (const r of rows) {
-    if (r.policy_dimensions?.relevance === 'operational' || Math.abs(Number(r.net_score)) < 0.001) continue;
+    // operational rows are never calibrated: clear calibration fields left from before that rule (score stays 0)
+    if (r.policy_dimensions?.relevance === 'operational') {
+      if (CALIBRATION_FIELDS.some(k => k in (r.policy_dimensions || {}))) {
+        const pd: Record<string, any> = { ...(r.policy_dimensions || {}) };
+        for (const k of CALIBRATION_FIELDS) delete pd[k];
+        changes.push({ id: r.id, date: r.item_date, title: r.title, from: Number(r.net_score), to: Number(r.net_score),
+          body: { policy_dimensions: pd, reasons: (r.reasons || []).filter(x => !x.startsWith('layer3:')) } });
+      }
+      continue;
+    }
+    if (Math.abs(Number(r.net_score)) < 0.001) continue;
     const pd: Record<string, any> = { ...(r.policy_dimensions || {}) };
     for (const k of CALIBRATION_FIELDS) delete pd[k];
     const it = calibrateItem({ bank: r.bank, source: r.source, item_date: r.item_date, title: r.title, is_statistical: false,
