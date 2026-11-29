@@ -148,7 +148,7 @@ export function speechTitle(s: Pick<CsvSpeech, 'speakers' | 'title'>): string {
 /** Speeches of one year from the CSV stream; stops reading once past the year (rows are newest first). */
 export async function speechesOfYear(body: ReadableStream<Uint8Array>, year: number): Promise<CsvSpeech[]> {
   const out: CsvSpeech[] = [];
-  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = body.pipeThrough(new TextDecoderStream() as unknown as ReadableWritablePair<string, Uint8Array>).getReader();
   let buf = '', header = true, done = false;
   const take = (line: string) => {
     if (header) { header = false; return; }
