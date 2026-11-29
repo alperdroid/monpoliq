@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts
-import { rawScoreOf, baselinesFrom, calibrateItem, speakerKey } from '../speaker-calibration.ts';
+import { rawScoreOf, baselinesFrom, calibrateItem, speakerKey, pageStart, nextOffsetAfter } from '../speaker-calibration.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean) => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); };
@@ -36,5 +36,19 @@ check('baseline: one person under several title forms is one baseline', mixed.si
 const fedIt = calibrateItem({ bank: 'FED', source: 'Fed Speech', item_date: '2025-01-10', title: 'Powell, Outlook', is_statistical: false,
   net_score: 0.6, label: 'hawkish', reasons: [], policy_dimensions: {} }, mixed);
 check('Fed Board speech is calibrated (chair weighting)', (fedIt.policy_dimensions as any).speaker === 'powell' && fedIt.net_score !== 0.6 && fedIt.net_score > 0.5);
+
+check('speaker: Bundesbank feed items are the President\'s', speakerKey('“Turn the interest rate screw” | Interview with tagesschau.de', 'Bundesbank Speech') === 'nagel'
+  && speakerKey('Joachim Nagel: Opening remarks', 'Member Speech (BIS)') === 'nagel');
+
+// Paging a write whose list shrinks as rows are written (659 rows, 200 a call)
+let left = 659, calls = 0, offset: number | null = 0;
+while (offset != null && calls < 20) {
+  const total = left, start = pageStart(true, offset), page = Math.max(0, Math.min(200, total - start));
+  left -= page; calls++;
+  offset = nextOffsetAfter(true, offset, 200, total, page);
+}
+check('apply paging reaches every row (no skipping ahead)', left === 0 && calls === 4);
+check('apply paging stops when nothing could be written', nextOffsetAfter(true, 0, 200, 61, 0) === null);
+check('dry-run paging walks the full list', nextOffsetAfter(false, 0, 200, 659, 0) === 200 && nextOffsetAfter(false, 600, 200, 659, 0) === null);
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

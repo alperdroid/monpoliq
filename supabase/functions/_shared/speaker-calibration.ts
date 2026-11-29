@@ -5,6 +5,8 @@
 // aggregate is the DEVIATION from their personal bias, not the raw tone.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { BUNDESBANK_PRESIDENT, BUNDESBANK_SOURCE } from './bundesbank.ts';
+
 export interface CalibratableItem {
   bank: string;
   source: string;
@@ -50,7 +52,7 @@ const SUFFIX = /^(jr\.?|sr\.?|ii|iii)$/i;
 /**
  * The speaker of a communication, as one key per person: the surname, lower case.
  * Reads "Name: Title" (ECB, BIS, regional Fed sites), the Fed Board's "Surname, Title" (source
- * 'Fed Speech') and "… by Chair/Governor Name …" titles, so one member's items share one baseline
+ * 'Fed Speech'), "… by Chair/Governor Name …" titles and the Bundesbank feed (its President), so one member's items share one baseline
  * whatever the feed ("Philip R. Lane" and "Philip Lane", "Chair Powell" and "Powell").
  */
 export function speakerKey(title: string, source = ''): string | null {
@@ -58,6 +60,8 @@ export function speakerKey(title: string, source = ''): string | null {
   let name: string | null = null;
   const role = t.match(new RegExp(String.raw`\bby ${ROLE}\s+((?:[\p{Lu}][\p{L}.'-]*\s*){1,4})`, 'u'));
   if (role) name = role[1];
+  // the Bundesbank feed keeps the President's own items only, and their titles do not name him
+  else if (source === BUNDESBANK_SOURCE) name = BUNDESBANK_PRESIDENT;
   else if (/^fed speech$/i.test(source)) {
     const m = t.match(/^([\p{Lu}][\p{L}'-]+(?: [\p{Lu}][\p{L}'-]+)?), /u);
     if (m) name = m[1];
@@ -189,4 +193,17 @@ export async function applySpeakerCalibration<T extends CalibratableItem>(
   }
   console.log(`Layer3 ${bank}: calibrated ${n}/${items.length} items against ${baselines.size} speaker baselines`);
   return items;
+}
+
+/**
+ * Paging for a write whose work list shrinks as it goes: each call recomputes what is left, so an
+ * applying run always takes the first `limit` again (skipping ahead would jump over rows), and stops
+ * when nothing was written. A dry run pages through the full list as usual.
+ */
+export function pageStart(apply: boolean, offset: number): number {
+  return apply ? 0 : offset;
+}
+export function nextOffsetAfter(apply: boolean, offset: number, limit: number, total: number, written: number): number | null {
+  if (apply) return written > 0 && total > written ? 0 : null;
+  return offset + limit < total ? offset + limit : null;
 }

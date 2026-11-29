@@ -10,7 +10,7 @@
 import { weightedAggregate, blendedAggregate, documentTier } from '../_shared/scoring-weights.ts';
 import { applyTrendSurprise, type SeriesPoint } from '../_shared/consensus-surprise.ts';
 import { partitionForScoring } from '../_shared/relevance-filter.ts';
-import { applySpeakerCalibration, calibrateItem, baselinesFrom, rawScoreOf } from '../_shared/speaker-calibration.ts';
+import { applySpeakerCalibration, calibrateItem, baselinesFrom, rawScoreOf, pageStart, nextOffsetAfter } from '../_shared/speaker-calibration.ts';
 import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-guidance.ts';
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
 import { aiChatCompletions } from '../_shared/ai.ts';
@@ -2411,7 +2411,9 @@ async function recalibrateHistory(bank: string, sbUrl: string, sbKey: string, ap
       body: { net_score: it.net_score, label: it.label, reasons: it.reasons, policy_dimensions: it.policy_dimensions,
         hawk_pts: it.net_score > 0 ? Math.round(it.net_score * 10) : 0, dove_pts: it.net_score < 0 ? Math.round(-it.net_score * 10) : 0 } });
   }
-  const page = changes.slice(offset, offset + limit);
+  // applying shrinks this list (each call recomputes it), so an applying run always takes the first page again
+  const start = pageStart(apply, offset);
+  const page = changes.slice(start, start + limit);
   let written = 0;
   if (apply) for (const c of page) {
     const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${c.id}`, {
@@ -2422,7 +2424,8 @@ async function recalibrateHistory(bank: string, sbUrl: string, sbKey: string, ap
   const meanAbs = changes.length ? Math.round(changes.reduce((s, c) => s + Math.abs(c.to - c.from), 0) / changes.length * 1000) / 1000 : 0;
   return {
     bank, apply, communications: rows.length, speakers_with_baseline: baselines.size, to_change: changes.length,
-    mean_abs_change: meanAbs, written, next_offset: offset + limit < changes.length ? offset + limit : null,
+    mean_abs_change: meanAbs, written, remaining: apply ? changes.length - written : changes.length,
+    next_offset: nextOffsetAfter(apply, offset, limit, changes.length, written),
     sample: page.slice(0, 15).map(c => ({ date: c.date, title: c.title.slice(0, 80), from: c.from, to: c.to })),
   };
 }
