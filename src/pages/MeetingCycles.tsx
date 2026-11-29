@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useShowMore } from '@/components/analytics/ShowMore';
 import { useQuery } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
 import { SignalBadge } from '@/components/analytics/SignalBadge';
@@ -123,6 +124,8 @@ const MeetingCycles = () => {
   const upcomingMeetings = meetings
     .filter(m => !m.isPast)
     .sort((a, b) => a.meeting_date.localeCompare(b.meeting_date) || a.bank.localeCompare(b.bank));
+  const upcoming = useShowMore(upcomingMeetings, 4);
+  const past = useShowMore(pastMeetings, 8);
 
   const runTopicAnalysis = async () => {
     setTagging(true);
@@ -167,18 +170,20 @@ const MeetingCycles = () => {
       {upcomingMeetings.length > 0 && (
         <div className="space-y-4">
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium">Upcoming</p>
-          {upcomingMeetings.map(meeting => (
+          {upcoming.visible.map(meeting => (
             <MeetingCard key={meeting.meeting_id} meeting={meeting} allItems={allItems} />
           ))}
+          {upcoming.footer}
         </div>
       )}
 
       {pastMeetings.length > 0 && (
         <div className="space-y-4">
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium">Past Decisions</p>
-          {pastMeetings.map(meeting => (
+          {past.visible.map(meeting => (
             <MeetingCard key={meeting.meeting_id} meeting={meeting} allItems={allItems} />
           ))}
+          {past.footer}
         </div>
       )}
     </div>

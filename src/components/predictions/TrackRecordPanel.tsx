@@ -8,9 +8,8 @@ import { MetricCard } from '@/components/analytics/MetricCard';
 import { Target } from 'lucide-react';
 import { CENTRAL_BANK_MEETINGS } from '@/data/meeting-schedule';
 import { buildTrackRecord, summarize, fromCacheRows, type MeetingRecord } from '@/lib/track-record';
-import { meetingFeatures, leaveOneOut, fitDecisionModel, predictDecision } from '@/lib/empirical-model';
+import { useFittedModel } from '@/hooks/useFittedModel';
 import { getCachedSentimentItems } from '@/lib/api/sentiment';
-import type { Item } from '@/lib/edge-signals';
 
 const FIELDS = [
   'created_at',
@@ -70,19 +69,7 @@ export function TrackRecordPanel() {
   const records = useMemo(() => buildTrackRecord(preds ?? [], CENTRAL_BANK_MEETINGS), [preds]);
   const { data: allItems } = useQuery({ queryKey: ['all-sentiment-items'], queryFn: () => getCachedSentimentItems() });
   // Fitted model: features known the day before each meeting; judged leave-one-out
-  const empirical = useMemo(() => {
-    if (!allItems?.length) return null;
-    const items = allItems as unknown as Item[];
-    const today = new Date().toISOString().slice(0, 10);
-    const rows = CENTRAL_BANK_MEETINGS.filter(m => typeof m.bps === 'number').map(m => meetingFeatures(items, m.bank as 'FED' | 'ECB', m));
-    const evaluation = leaveOneOut(rows, 1);
-    const model = fitDecisionModel(rows, 1);
-    const next = (['FED', 'ECB'] as const).map(b => {
-      const m = CENTRAL_BANK_MEETINGS.find(x => x.bank === b && x.date > today);
-      return m ? { bank: b, date: m.date, probs: predictDecision(model, meetingFeatures(items, b, m).x) } : null;
-    }).filter(Boolean) as { bank: 'FED' | 'ECB'; date: string; probs: { hike: number; hold: number; cut: number } }[];
-    return { evaluation, next };
-  }, [allItems]);
+  const { data: empirical } = useFittedModel(allItems);
   const shown = records.filter(r => bank === 'ALL' || r.bank === bank);
   const s = summarize(shown);
   const beatsHold = s.brier != null && s.brierHold != null ? s.brier < s.brierHold : null;
@@ -134,17 +121,12 @@ export function TrackRecordPanel() {
                 policy anchor and the last-word shift. Each of the {empirical.evaluation.n} past meetings
                 ({empirical.evaluation.moves} rate moves) is predicted by a model fitted on all the others.
               </p>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+              <div className="grid grid-cols-3 gap-2 text-xs">
                 <div><p className="text-muted-foreground">Brier, out of sample</p><p className="font-mono font-semibold">{fmt(empirical.evaluation.brier)}</p></div>
                 <div><p className="text-muted-foreground">"No change", same meetings</p><p className="font-mono">{fmt(empirical.evaluation.brierHold)}</p></div>
                 <div><p className="text-muted-foreground">Hit rate</p><p className="font-mono">{empirical.evaluation.hitRate == null ? '—' : pct(empirical.evaluation.hitRate)}</p></div>
-                <div><p className="text-muted-foreground">Next meetings (hike / hold / cut)</p>
-                  {empirical.next.map(n => (
-                    <p key={n.bank} className="font-mono text-[11px]">{n.bank === 'FED' ? 'Fed' : 'ECB'} {n.date.slice(5)}: {pct(n.probs.hike)} / {pct(n.probs.hold)} / {pct(n.probs.cut)}</p>
-                  ))}
-                </div>
               </div>
-              <p className="text-[10px] text-muted-foreground">Small sample: treat as a second opinion next to the main model, and watch both scores as meetings accumulate.</p>
+              <p className="text-[10px] text-muted-foreground">Small sample: treat as a second opinion next to the main model, and watch both scores as meetings accumulate. Its odds for the next meetings are at the top of this page.</p>
             </div>
           )}
           <div>

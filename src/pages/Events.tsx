@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useShowMore } from '@/components/analytics/ShowMore';
 import { Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { TooltipInfo } from '@/components/ui/tooltip-info';
@@ -34,14 +35,22 @@ const Events = () => {
   const { data: events = [], isLoading, isRefetching } = useQuery({
     queryKey: ['events-explorer'],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('sentiment_items')
-        .select('id, bank, source, title, item_date, label, net_score, hawk_pts, dove_pts, is_statistical, url, word_count, topics, reasons')
-        .order('item_date', { ascending: false });
-      if (error) throw new Error(error.message);
-      return (data || []) as EventRow[];
+      // Paged past the 1000-row response cap
+      const rows: EventRow[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase
+          .from('sentiment_items')
+          .select('id, bank, source, title, item_date, label, net_score, hawk_pts, dove_pts, is_statistical, url, word_count, topics, reasons')
+          .order('item_date', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, from + 999);
+        if (error) throw new Error(error.message);
+        rows.push(...((data || []) as EventRow[]));
+        if (!data || data.length < 1000) break;
+      }
+      return rows;
     },
-    refetchInterval: 60_000, // auto-refresh every 60s
+    refetchInterval: 5 * 60_000, // auto-refresh every 5 minutes
   });
 
   const sourceTypes = useMemo(() => [...new Set(events.map(e => e.source))].sort(), [events]);
@@ -57,6 +66,7 @@ const Events = () => {
       return true;
     });
   }, [bankFilter, typeFilter, searchQuery, events]);
+  const { visible: shownRows, footer: showMore } = useShowMore(filtered, 50, `${bankFilter}|${typeFilter}|${searchQuery}`);
 
   const labelVariant = (label: string | null): 'hawkish' | 'dovish' | 'neutral' | 'info' => {
     if (!label) return 'neutral';
@@ -127,7 +137,7 @@ const Events = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((event) => (
+              {shownRows.map((event) => (
                 <tr
                   key={event.id}
                   className="border-b border-border last:border-0 hover:bg-accent/30 transition-colors"
@@ -195,6 +205,7 @@ const Events = () => {
             </tbody>
           </table>
         </div>
+        {showMore}
       </div>
     </div>
   );

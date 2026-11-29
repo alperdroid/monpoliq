@@ -1,374 +1,176 @@
-import { cn } from '@/lib/utils';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, Legend } from 'recharts';
+import { Download } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { useFittedModel } from '@/hooks/useFittedModel';
 import { downloadCsv } from '@/lib/download-csv';
 import { indexHistoryRows, monthlyAverages } from '@/lib/index-history';
+import { getCachedSentimentItems } from '@/lib/api/sentiment';
+import { fetchAIPredictions, toPredictionOutput, toCurrencyPrediction, toTreasuryPrediction } from '@/lib/api/predictions';
+import { iso, type Item } from '@/lib/edge-signals';
 import { Button } from '@/components/ui/button';
-import { useQuery } from '@tanstack/react-query';
-import { MetricCard } from '@/components/analytics/MetricCard';
-import { BankPanel } from '@/components/dashboard/BankPanel';
-import { PredictionPanel } from '@/components/dashboard/PredictionPanel';
-import { SignalBadge } from '@/components/analytics/SignalBadge';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  getCachedSentimentItems,
-  type SentimentItem,
-} from '@/lib/api/sentiment';
-import {
-  fetchAIPredictions, toPredictionOutput, toCurrencyPrediction, toTreasuryPrediction,
-  type AIPredictionResponse,
-} from '@/lib/api/predictions';
-import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  BarChart, Bar, ReferenceLine,
-} from 'recharts';
-import { TrendingUp, Brain, Download } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { BankOutlook } from '@/components/dashboard/BankOutlook';
+import { PredictionPanel } from '@/components/dashboard/PredictionPanel';
 import { CIEWidget } from '@/components/dashboard/CIEWidget';
+import { fetchTextSignals } from '@/components/edge/TextSignalsPanel';
 import { StanceDecomposition } from '@/components/analytics/StanceDecomposition';
 import { CrossBankSpread } from '@/components/analytics/CrossBankSpread';
 import { SurpriseIndex } from '@/components/analytics/SurpriseIndex';
 import { ChangePointSection } from '@/components/analytics/ChangePointTimeline';
 import { ScoreAttribution } from '@/components/analytics/ScoreAttribution';
 import { EvidenceLedger } from '@/components/analytics/EvidenceLedger';
+import type { SentimentItem } from '@/lib/api/sentiment';
 
-import { blendedAggregate, commsWindow, type WeightableItem } from '@/lib/scoring-weights';
-
-
-
-/** Filter items to last N days */
-function recentItems(items: SentimentItem[], days: number) {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - days);
-  const cs = cutoff.toISOString().split('T')[0];
-  return items.filter(i => i.item_date >= cs);
-}
-
-/** Compute average excluding neutral zero-score items */
-function computeAvg(items: SentimentItem[]) {
-  const scored = items.filter(i => Math.abs(i.net_score) > 0.001);
-  if (!scored.length) return null;
-  return Math.round(scored.reduce((s, i) => s + i.net_score, 0) / scored.length * 1000) / 1000;
+/** The Gemini-written outlook; fetched only when its tab is opened. */
+function AiView({ allItems }: { allItems: SentimentItem[] }) {
+  const { data: ai, isLoading } = useQuery({ queryKey: ['ai-predictions'], queryFn: fetchAIPredictions, staleTime: 1000 * 60 * 30, retry: 1 });
+  const fed = ai ? toPredictionOutput(ai.fed, 'FED') : null;
+  const ecb = ai ? toPredictionOutput(ai.ecb, 'ECB') : null;
+  const eurusd = ai ? toCurrencyPrediction(ai.eurusd) : null;
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">
+        Written by Gemini from the scores and the calendar. A narrative, not a calibrated forecast: for calibrated odds see the
+        fitted model above and its record on <Link to="/predictions" className="text-primary hover:underline">Predictions</Link>.
+      </p>
+      <CIEWidget allItems={allItems} aiPrediction={ai} isPredictionLoading={isLoading} />
+      {isLoading ? <Skeleton className="h-48 w-full" /> : fed && ecb && eurusd ? (
+        <PredictionPanel
+          fedPrediction={fed} ecbPrediction={ecb} currencyPrediction={eurusd}
+          treasuryPrediction={ai?.us10y ? toTreasuryPrediction(ai.us10y) : undefined}
+          fedReasoning={ai?.fed.reasoning} ecbReasoning={ai?.ecb.reasoning}
+          eurusdReasoning={ai?.eurusd.reasoning} us10yReasoning={ai?.us10y?.reasoning}
+          generatedAt={ai?.generated_at} dataSummary={ai?.data_summary}
+        />
+      ) : (
+        <p className="rounded-xl border border-border bg-card p-4 text-center text-xs text-muted-foreground">AI outlook unavailable right now.</p>
+      )}
+    </div>
+  );
 }
 
 const Dashboard = () => {
   const { user } = useAuth();
-  const downloadIndexHistory = () => {
-    if (!user) return;
-    const rows = indexHistoryRows(allItems);
-    downloadCsv(
-      rows,
-      ['month', 'fed_index', 'fed_items', 'ecb_index', 'ecb_items'],
-      `monpol-index-history-${new Date().toISOString().slice(0, 10)}.csv`,
-    );
-  };
-  const { data: allItems = [] } = useQuery({
-    queryKey: ['all-sentiment-items'],
-    queryFn: () => getCachedSentimentItems(),
-  });
+  const today = iso(new Date());
+  const [tab, setTab] = useState('moved');
+  const { data: allItems = [], isLoading } = useQuery({ queryKey: ['all-sentiment-items'], queryFn: () => getCachedSentimentItems() });
+  const { data: fitted, isLoading: fitting } = useFittedModel(allItems);
+  const { data: textSignals } = useQuery({ queryKey: ['text-signals'], queryFn: fetchTextSignals, staleTime: 1000 * 60 * 30 });
+  const lastFed = textSignals?.statements.filter(s => s.bank === 'FED').sort((a, b) => b.meeting.localeCompare(a.meeting))[0];
+  const fedDissent = lastFed?.vote ? { meeting: lastFed.meeting, dissenters: lastFed.vote.dissenters, preferred: lastFed.vote.preferred } : null;
+  const items = allItems as unknown as Item[];
 
-  // AI Predictions
-  const { data: aiPrediction, isLoading: isPredictionLoading } = useQuery({
-    queryKey: ['ai-predictions'],
-    queryFn: fetchAIPredictions,
-    staleTime: 1000 * 60 * 30,
-    retry: 1,
-  });
-
-  // Use 45-day window for comms, 60-day for stats (matching dedicated pages)
-  const recentComms45 = recentItems(allItems.filter(i => !i.is_statistical), 45);
-  const recentStats60 = recentItems(allItems.filter(i => i.is_statistical), 60);
-  const recent7 = recentItems(allItems, 7);
-
-  const allComms = allItems.filter(i => !i.is_statistical);
-  const fed45Comms = commsWindow(allComms as unknown as WeightableItem[], 'FED', 45) as unknown as SentimentItem[];
-  const ecb45Comms = commsWindow(allComms as unknown as WeightableItem[], 'ECB', 45) as unknown as SentimentItem[];
-  const fed60Stats = recentStats60.filter(i => i.bank === 'FED');
-  const ecb60Stats = recentStats60.filter(i => i.bank === 'ECB');
-  const fed7 = recent7.filter(i => i.bank === 'FED');
-  const ecb7 = recent7.filter(i => i.bank === 'ECB');
-
-  // Aggregate scores (comms 45d + stats 60d) — α-blended, decay & tier weighted
-  const fedAggAll = [...fed45Comms, ...fed60Stats];
-  const ecbAggAll = [...ecb45Comms, ...ecb60Stats];
-  const fedBlend = blendedAggregate(fedAggAll as unknown as WeightableItem[], 'FED');
-  const ecbBlend = blendedAggregate(ecbAggAll as unknown as WeightableItem[], 'ECB');
-  const fedAggAvg = fedAggAll.length ? fedBlend.avg : null;
-  const ecbAggAvg = ecbAggAll.length ? ecbBlend.avg : null;
-
-  // Separate channel scores (same weighting, single channel each)
-  const fedCommAvg = fed45Comms.length ? fedBlend.text.avg : null;
-  const ecbCommAvg = ecb45Comms.length ? ecbBlend.text.avg : null;
-  const fedStatAvg = fed60Stats.length ? fedBlend.stats.avg : null;
-  const ecbStatAvg = ecb60Stats.length ? ecbBlend.stats.avg : null;
-
-
-  // 1.5-year monthly fluctuation data
-  const eighteenMonthsAgo = new Date();
-  eighteenMonthsAgo.setMonth(eighteenMonthsAgo.getMonth() - 18);
-  const eighteenMonthsCutoff = eighteenMonthsAgo.toISOString().split('T')[0].slice(0, 7);
-  const recentItems18m = allItems.filter(i => i.item_date.slice(0, 7) >= eighteenMonthsCutoff);
-  const fedMonthly = monthlyAverages(recentItems18m, 'FED');
-  const ecbMonthly = monthlyAverages(recentItems18m, 'ECB');
-  const allMonths = [...new Set([...fedMonthly.map(m => m.month), ...ecbMonthly.map(m => m.month)])].sort();
-  const fluctuationData = allMonths.map(month => ({
+  // Monthly average tone, last 18 months
+  const cutoff = new Date();
+  cutoff.setMonth(cutoff.getMonth() - 18);
+  const cut = cutoff.toISOString().slice(0, 7);
+  const recent = allItems.filter(i => i.item_date.slice(0, 7) >= cut);
+  const fedMonthly = monthlyAverages(recent, 'FED');
+  const ecbMonthly = monthlyAverages(recent, 'ECB');
+  const months = [...new Set([...fedMonthly, ...ecbMonthly].map(m => m.month))].sort();
+  const history = months.map(month => ({
     month,
     fed: fedMonthly.find(m => m.month === month)?.avg ?? null,
     ecb: ecbMonthly.find(m => m.month === month)?.avg ?? null,
   }));
 
-  // Communication volume chart
-  
+  const downloadIndexHistory = () => {
+    if (!user) return;
+    downloadCsv(indexHistoryRows(allItems), ['month', 'fed_index', 'fed_items', 'ecb_index', 'ecb_items'],
+      `monpol-index-history-${today}.csv`);
+  };
 
-  // Latest items for bank panels
-  const fedItems = allItems.filter(i => i.bank === 'FED');
-  const ecbItems = allItems.filter(i => i.bank === 'ECB');
-  const latestFed = fedItems[0];
-  const latestEcb = ecbItems[0];
-
-  // Regime
-  const regime = fedAggAvg !== null && ecbAggAvg !== null
-    ? (fedAggAvg > 0.1 && ecbAggAvg < -0.1 ? 'Divergent'
-      : fedAggAvg > 0.1 && ecbAggAvg > 0.1 ? 'Both Hawkish'
-      : fedAggAvg < -0.1 && ecbAggAvg < -0.1 ? 'Both Dovish'
-      : 'Converging')
-    : '—';
-
-  // Derive prediction display values
-  const fedPred = aiPrediction ? toPredictionOutput(aiPrediction.fed, 'FED') : null;
-  const ecbPred = aiPrediction ? toPredictionOutput(aiPrediction.ecb, 'ECB') : null;
-  const eurusdPred = aiPrediction ? toCurrencyPrediction(aiPrediction.eurusd) : null;
-  const us10yPred = aiPrediction?.us10y ? toTreasuryPrediction(aiPrediction.us10y) : undefined;
-
-  const stanceLabel = (v: number | null) =>
-    v === null ? '—' : v > 0.3 ? 'Hawkish' : v > 0.1 ? 'Sl. Hawkish' : v < -0.3 ? 'Dovish' : v < -0.1 ? 'Sl. Dovish' : 'Neutral';
-
-  const totalRecentItems = fedAggAll.length + ecbAggAll.length;
+  const ev = fitted?.evaluation;
 
   return (
     <div className="space-y-6 animate-slide-in">
-      {/* Executive Summary Bar */}
-      <div className="rounded-xl border border-primary/15 bg-card p-4 shadow-sm">
-        <div className="flex items-center gap-2 mb-3">
-          <div className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse-glow" />
-          <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-medium">Executive Summary</span>
-          <span className="text-[10px] text-muted-foreground font-mono ml-auto">Aggregate Signal (Comms 45d + Stats 60d)</span>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-semibold">Policy outlook</h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            The published index blends what members say (45 days), the data (60 days) and recent rate actions. +1 is hawkish, −1 dovish.
+          </p>
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
-          <MetricCard
-            label="Fed Aggregate"
-            value={fedAggAvg !== null ? (fedAggAvg > 0 ? '+' : '') + fedAggAvg.toFixed(3) : '—'}
-            sublabel={stanceLabel(fedAggAvg)}
-            variant="primary"
-          />
-          <MetricCard
-            label="ECB Aggregate"
-            value={ecbAggAvg !== null ? (ecbAggAvg > 0 ? '+' : '') + ecbAggAvg.toFixed(3) : '—'}
-            sublabel={stanceLabel(ecbAggAvg)}
-            variant="primary"
-          />
-          <MetricCard label="Regime" value={regime} sublabel="FED vs ECB" />
-          {isPredictionLoading ? (
-             <>
-               <div className="space-y-2 p-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-3 w-2/3" /></div>
-               <div className="space-y-2 p-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-3 w-2/3" /></div>
-             </>
-           ) : fedPred && ecbPred ? (
-             <>
-               <MetricCard label="Fed Path (Fund.)" value={fedPred.next_decision.toUpperCase()} sublabel={`${(fedPred.hold_probability * 100).toFixed(0)}% hold`} variant="prediction" />
-               <MetricCard label="ECB Path (Fund.)" value={ecbPred.next_decision.toUpperCase()} sublabel={`${(ecbPred.cut_probability * 100).toFixed(0)}% cut`} variant="prediction" />
-             </>
-           ) : (
-             <>
-               <MetricCard label="Fed Path (Fund.)" value="—" sublabel="Loading..." variant="prediction" />
-               <MetricCard label="ECB Path (Fund.)" value="—" sublabel="Loading..." variant="prediction" />
-             </>
-           )}
-          <MetricCard label="Comm. Volume" value={String(totalRecentItems)} sublabel="recent events" trend={recent7.length > 5 ? 'up' : 'flat'} trendValue={`${recent7.length} this week`} />
-        </div>
+        {ev && ev.n > 0 && (
+          <p className="text-[11px] text-muted-foreground">
+            Fitted odds, out of sample over {ev.n} meetings: Brier <span className="font-mono text-foreground">{ev.brier?.toFixed(2)}</span> vs
+            {' '}<span className="font-mono">{ev.brierHold?.toFixed(2)}</span> for "no change" · <Link to="/predictions" className="text-primary hover:underline">track record</Link>
+          </p>
+        )}
       </div>
 
-      {/* Aggregate Scores (Comms 45d + Stats 60d) */}
-      <div className="rounded-xl border border-primary/20 bg-card p-4 space-y-3 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-primary animate-pulse-glow" />
-            <span className="text-xs font-bold uppercase tracking-widest text-primary">Aggregate Score (Comms 45d + Stats 60d)</span>
-          </div>
-          <div className="flex gap-2">
-            <Link to="/comms" className="text-[10px] text-primary hover:underline">Comms →</Link>
-            <Link to="/stats" className="text-[10px] text-primary hover:underline">Stats →</Link>
-          </div>
+      {isLoading ? (
+        <div className="grid lg:grid-cols-2 gap-4"><Skeleton className="h-[420px]" /><Skeleton className="h-[420px]" /></div>
+      ) : (
+        <div className="grid lg:grid-cols-2 gap-4">
+          {(['FED', 'ECB'] as const).map(b => (
+            <BankOutlook key={b} bank={b} items={items} today={today} dissent={fedDissent}
+              odds={fitted?.next.find(n => n.bank === b)?.probs} oddsLoading={fitting} />
+          ))}
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="space-y-1">
-            <span className="text-[10px] text-muted-foreground">FED Aggregate</span>
-            <p className={cn('text-2xl font-mono font-bold',
-              fedAggAvg !== null && fedAggAvg > 0.1 ? 'text-signal-hawkish' : fedAggAvg !== null && fedAggAvg < -0.1 ? 'text-signal-dovish' : 'text-signal-neutral',
-            )}>
-              {fedAggAvg !== null ? (fedAggAvg > 0 ? '+' : '') + fedAggAvg.toFixed(3) : '—'}
-            </p>
-            <p className="text-[9px] text-muted-foreground">{fed45Comms.length} comms (45d) + {fed60Stats.length} stats (60d)</p>
-            <p className="text-[9px] text-muted-foreground font-mono">
-              narrative {fedBlend.narrative > 0 ? '+' : ''}{fedBlend.narrative.toFixed(3)} · action anchor {fedBlend.anchor.score > 0 ? '+' : ''}{fedBlend.anchor.score.toFixed(3)} (ω {fedBlend.omega.toFixed(2)}, net {fedBlend.anchor.net_bps > 0 ? '+' : ''}{fedBlend.anchor.net_bps}bp/180d)
-            </p>
-          </div>
-          <div className="space-y-1">
-            <span className="text-[10px] text-muted-foreground">FED Comms Only (45d)</span>
-            <p className={cn('text-lg font-mono font-semibold',
-              fedCommAvg !== null && fedCommAvg > 0.1 ? 'text-signal-hawkish' : fedCommAvg !== null && fedCommAvg < -0.1 ? 'text-signal-dovish' : 'text-signal-neutral',
-            )}>
-              {fedCommAvg !== null ? (fedCommAvg > 0 ? '+' : '') + fedCommAvg.toFixed(3) : '—'}
-            </p>
-          </div>
-          <div className="space-y-1">
-            <span className="text-[10px] text-muted-foreground">ECB Aggregate</span>
-            <p className={cn('text-2xl font-mono font-bold',
-              ecbAggAvg !== null && ecbAggAvg > 0.1 ? 'text-signal-hawkish' : ecbAggAvg !== null && ecbAggAvg < -0.1 ? 'text-signal-dovish' : 'text-signal-neutral',
-            )}>
-              {ecbAggAvg !== null ? (ecbAggAvg > 0 ? '+' : '') + ecbAggAvg.toFixed(3) : '—'}
-            </p>
-            <p className="text-[9px] text-muted-foreground">{ecb45Comms.length} comms (45d) + {ecb60Stats.length} stats (60d)</p>
-            <p className="text-[9px] text-muted-foreground font-mono">
-              narrative {ecbBlend.narrative > 0 ? '+' : ''}{ecbBlend.narrative.toFixed(3)} · action anchor {ecbBlend.anchor.score > 0 ? '+' : ''}{ecbBlend.anchor.score.toFixed(3)} (ω {ecbBlend.omega.toFixed(2)}, net {ecbBlend.anchor.net_bps > 0 ? '+' : ''}{ecbBlend.anchor.net_bps}bp/180d)
-            </p>
-          </div>
-          <div className="space-y-1">
-            <span className="text-[10px] text-muted-foreground">ECB Comms Only (45d)</span>
-            <p className={cn('text-lg font-mono font-semibold',
-              ecbCommAvg !== null && ecbCommAvg > 0.1 ? 'text-signal-hawkish' : ecbCommAvg !== null && ecbCommAvg < -0.1 ? 'text-signal-dovish' : 'text-signal-neutral',
-            )}>
-              {ecbCommAvg !== null ? (ecbCommAvg > 0 ? '+' : '') + ecbCommAvg.toFixed(3) : '—'}
-            </p>
-          </div>
-        </div>
-      </div>
+      )}
 
-      {/* 1-Year Sentiment Fluctuation Chart */}
-      {fluctuationData.length > 0 && (
+      {history.length > 0 && (
         <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
-          <div className="flex items-center gap-2 mb-4">
-            <TrendingUp className="w-4 h-4 text-primary" />
-            <h3 className="text-sm font-semibold">Sentiment Fluctuation (Monthly Avg)</h3>
+          <div className="flex items-center gap-2 mb-3">
+            <h3 className="text-sm font-semibold">Tone by month</h3>
+            <span className="text-[11px] text-muted-foreground">average score of all scored items, last 18 months</span>
             <div className="ml-auto">
               {user ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={downloadIndexHistory}
-                  className="text-[10px] uppercase tracking-wider text-primary border border-primary/25 hover:bg-primary/10 px-2 py-1 rounded transition-colors font-medium"
-                >
-                  <Download className="w-3 h-3 inline mr-1" /> Download CSV
+                <Button type="button" variant="outline" size="sm" onClick={downloadIndexHistory} className="h-7 text-[11px]">
+                  <Download className="w-3 h-3 mr-1" /> CSV
                 </Button>
               ) : (
-                <Link
-                  to="/login"
-                  className="text-[10px] uppercase tracking-wider text-muted-foreground hover:text-primary border border-border px-2 py-1 rounded transition-colors font-medium"
-                >
-                  Sign in to download
-                </Link>
+                <Link to="/login" className="text-[11px] text-muted-foreground hover:text-primary">Sign in to download</Link>
               )}
             </div>
           </div>
-          <ResponsiveContainer width="100%" height={240}>
-            <AreaChart data={fluctuationData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+          <ResponsiveContainer width="100%" height={220}>
+            <AreaChart data={history} margin={{ left: -16, right: 8 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
               <XAxis dataKey="month" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
               <YAxis tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
-              <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '6px', fontSize: '11px' }} />
+              <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 6, fontSize: 11 }}
+                formatter={(v: number) => (typeof v === 'number' ? v.toFixed(3) : v)} />
+              <Legend iconType="plainline" wrapperStyle={{ fontSize: 11 }} />
               <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" strokeDasharray="3 3" opacity={0.5} />
-              <Area type="monotone" dataKey="fed" stroke="hsl(var(--primary))" fill="hsl(var(--primary) / 0.15)" strokeWidth={2} name="FED" connectNulls />
-              <Area type="monotone" dataKey="ecb" stroke="hsl(var(--prediction))" fill="hsl(var(--prediction) / 0.15)" strokeWidth={2} name="ECB" connectNulls />
+              <Area type="monotone" dataKey="fed" stroke="hsl(var(--primary))" fill="hsl(var(--primary) / 0.12)" strokeWidth={2} name="Fed" connectNulls />
+              <Area type="monotone" dataKey="ecb" stroke="hsl(var(--prediction))" fill="hsl(var(--prediction) / 0.12)" strokeWidth={2} name="ECB" connectNulls />
             </AreaChart>
           </ResponsiveContainer>
         </div>
       )}
 
-      {/* CIE: Communication vs Model Gap */}
-      <CIEWidget allItems={allItems} aiPrediction={aiPrediction} isPredictionLoading={isPredictionLoading} />
-
-      {/* Score attribution — verify which speaker / release drove the score */}
-      <ScoreAttribution allItems={allItems} />
-
-      {/* Extracted snippets with page/line references behind each score */}
-      <EvidenceLedger allItems={allItems} />
-
-
-
-      {/* Stance Decomposition Waterfall */}
-      <div className="grid lg:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
-          <StanceDecomposition items={allItems as any} bank="FED" />
+      <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Behind the numbers</h3>
+          <TabsList className="h-8 max-w-full overflow-x-auto justify-start">
+            <TabsTrigger value="moved" className="text-xs h-7">What moved it</TabsTrigger>
+            <TabsTrigger value="evidence" className="text-xs h-7">Evidence</TabsTrigger>
+            <TabsTrigger value="surprises" className="text-xs h-7">Surprises &amp; shifts</TabsTrigger>
+            <TabsTrigger value="spread" className="text-xs h-7">Fed vs ECB</TabsTrigger>
+            <TabsTrigger value="ai" className="text-xs h-7">AI view</TabsTrigger>
+          </TabsList>
         </div>
-        <div className="rounded-xl border border-border bg-card p-4 shadow-sm">
-          <StanceDecomposition items={allItems as any} bank="ECB" />
-        </div>
-      </div>
-
-      {/* Surprise Index */}
-      <SurpriseIndex allItems={allItems as any} />
-
-      {/* Change-Point Detection */}
-      <ChangePointSection allItems={allItems as any} />
-
-      {/* Cross-Bank Spread */}
-      <CrossBankSpread allItems={allItems as any} />
-
-      {/* Bank Panels */}
-      <div className="grid lg:grid-cols-2 gap-4">
-        <BankPanel
-          bank="FED"
-          score30d={fedAggAvg ?? 0}
-          commCount30d={fed45Comms.length}
-          statCount30d={fed60Stats.length}
-          totalItems={fedItems.length}
-          latestTitle={latestFed?.title || ''}
-          latestDate={latestFed?.item_date || ''}
-          commCount7d={fed7.length}
-        />
-        <BankPanel
-          bank="ECB"
-          score30d={ecbAggAvg ?? 0}
-          commCount30d={ecb45Comms.length}
-          statCount30d={ecb60Stats.length}
-          totalItems={ecbItems.length}
-          latestTitle={latestEcb?.title || ''}
-          latestDate={latestEcb?.item_date || ''}
-          commCount7d={ecb7.length}
-        />
-      </div>
-
-      {/* AI Prediction Section */}
-      {isPredictionLoading ? (
-        <div className="rounded-xl border border-prediction/20 bg-card p-4 space-y-3 shadow-sm">
-          <div className="flex items-center gap-2">
-            <Brain className="w-4 h-4 text-prediction animate-pulse" />
-            <span className="text-sm font-semibold">AI Monetary Intelligence</span>
-            <span className="text-[10px] text-muted-foreground ml-2">Analyzing sentiment data...</span>
+        <TabsContent value="moved" className="space-y-4 mt-0">
+          <ScoreAttribution allItems={allItems} />
+          <div className="grid lg:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-border bg-card p-4 shadow-sm"><StanceDecomposition items={allItems as never} bank="FED" /></div>
+            <div className="rounded-xl border border-border bg-card p-4 shadow-sm"><StanceDecomposition items={allItems as never} bank="ECB" /></div>
           </div>
-          <Skeleton className="h-20 w-full" />
-          <Skeleton className="h-20 w-full" />
-          <Skeleton className="h-12 w-full" />
-        </div>
-      ) : fedPred && ecbPred && eurusdPred ? (
-        <PredictionPanel
-          fedPrediction={fedPred}
-          ecbPrediction={ecbPred}
-          currencyPrediction={eurusdPred}
-          treasuryPrediction={us10yPred}
-          fedReasoning={aiPrediction?.fed.reasoning}
-          ecbReasoning={aiPrediction?.ecb.reasoning}
-          eurusdReasoning={aiPrediction?.eurusd.reasoning}
-          us10yReasoning={aiPrediction?.us10y?.reasoning}
-          generatedAt={aiPrediction?.generated_at}
-          dataSummary={aiPrediction?.data_summary}
-        />
-      ) : (
-        <div className="rounded-xl border border-destructive/20 bg-card p-4 text-center shadow-sm">
-          <p className="text-xs text-muted-foreground">AI predictions unavailable — refresh to retry</p>
-        </div>
-      )}
-
+        </TabsContent>
+        <TabsContent value="evidence" className="mt-0"><EvidenceLedger allItems={allItems} /></TabsContent>
+        <TabsContent value="surprises" className="space-y-4 mt-0">
+          <SurpriseIndex allItems={allItems as never} />
+          <ChangePointSection allItems={allItems as never} />
+        </TabsContent>
+        <TabsContent value="spread" className="mt-0"><CrossBankSpread allItems={allItems as never} /></TabsContent>
+        <TabsContent value="ai" className="mt-0"><AiView allItems={allItems} /></TabsContent>
+      </Tabs>
     </div>
   );
 };

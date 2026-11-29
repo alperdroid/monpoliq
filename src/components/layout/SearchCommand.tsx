@@ -1,24 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
-import { LayoutDashboard, Calendar, Users, Radio, TrendingUp, BarChart3, MessageSquare, Shield, Grid3X3, Layers, Crosshair, FlaskConical, Bell, Settings, Search } from 'lucide-react';
-
-const pages = [
-  { title: 'Dashboard', url: '/', icon: LayoutDashboard },
-  { title: 'Events Explorer', url: '/events', icon: Radio },
-  { title: 'Speakers', url: '/speakers', icon: Users },
-  { title: 'Meeting Cycles', url: '/meetings', icon: Calendar },
-  { title: 'Statistical Data', url: '/stats', icon: BarChart3 },
-  { title: 'Communications', url: '/comms', icon: MessageSquare },
-  { title: 'Predictions', url: '/predictions', icon: TrendingUp },
-  { title: 'Empirical Policy', url: '/empirical', icon: FlaskConical },
-  { title: 'Topic Heatmaps', url: '/topics', icon: Grid3X3 },
-  { title: 'Policy Taxonomy', url: '/taxonomy', icon: Layers },
-  { title: 'Policy Radar', url: '/radar', icon: Crosshair },
-  { title: 'Committee', url: '/committee', icon: Shield },
-  { title: 'Alerts', url: '/alerts', icon: Bell },
-  { title: 'Settings', url: '/settings', icon: Settings },
-];
+import { Search } from 'lucide-react';
+import { NAV } from './nav';
 
 export function SearchCommand() {
   const [open, setOpen] = useState(false);
@@ -52,17 +36,20 @@ export function SearchCommand() {
       </button>
 
       <CommandDialog open={open} onOpenChange={setOpen}>
-        <CommandInput placeholder="Search pages, events, speakers..." />
+        <CommandInput placeholder="Go to a page…" />
         <CommandList>
           <CommandEmpty>No results found.</CommandEmpty>
-          <CommandGroup heading="Pages">
-            {pages.map(p => (
-              <CommandItem key={p.url} onSelect={() => handleSelect(p.url)} className="cursor-pointer">
-                <p.icon className="mr-2 h-4 w-4 text-muted-foreground" />
-                <span>{p.title}</span>
-              </CommandItem>
-            ))}
-          </CommandGroup>
+          {NAV.map(section => (
+            <CommandGroup key={section.label} heading={section.label}>
+              {section.items.map(p => (
+                <CommandItem key={p.url} value={`${p.title} ${p.hint}`} onSelect={() => handleSelect(p.url)} className="cursor-pointer">
+                  <p.icon className="mr-2 h-4 w-4 text-muted-foreground" />
+                  <span>{p.title}</span>
+                  <span className="ml-2 text-[11px] text-muted-foreground truncate">{p.hint}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ))}
         </CommandList>
       </CommandDialog>
     </>

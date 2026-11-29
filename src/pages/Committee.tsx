@@ -100,7 +100,7 @@ const Committee = () => {
       </div>
 
       <Tabs defaultValue="composition" className="space-y-4">
-        <TabsList>
+        <TabsList className="max-w-full overflow-x-auto justify-start">
           <TabsTrigger value="composition" className="text-xs">Composition</TabsTrigger>
           <TabsTrigger value="fragmentation" className="text-xs">Fragmentation</TabsTrigger>
           <TabsTrigger value="dissents" className="text-xs">Dissent History</TabsTrigger>

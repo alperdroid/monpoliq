@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useShowMore } from '@/components/analytics/ShowMore';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
 import { SignalBadge } from '@/components/analytics/SignalBadge';
@@ -61,6 +62,7 @@ const Communications = () => {
   const filteredItems = bankFilter
     ? commItems.filter(i => i.bank === bankFilter)
     : commItems;
+  const { visible: shownRows, footer: showMore } = useShowMore(filteredItems, 50, bankFilter);
 
   return (
     <div className="space-y-6 animate-slide-in">
@@ -132,7 +134,7 @@ const Communications = () => {
                   No communication items yet. Click "Refresh Data" to run the analysis.
                 </td></tr>
               )}
-              {filteredItems.map((item, idx) => (
+              {shownRows.map((item, idx) => (
                 <tr key={idx} className="border-b border-border/50 hover:bg-muted/20 transition-colors">
                   <td className="p-2.5 font-mono text-muted-foreground whitespace-nowrap">{item.item_date}</td>
                   <td className="p-2.5">
@@ -173,11 +175,12 @@ const Communications = () => {
             </tbody>
           </table>
         </div>
+        {showMore}
       </div>
 
       {/* Contradiction Detector */}
       <div className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-4">
-        <div className="grid md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 [&>*]:min-w-0">
           <ContradictionFlags bank="FED" />
           <ContradictionFlags bank="ECB" />
         </div>

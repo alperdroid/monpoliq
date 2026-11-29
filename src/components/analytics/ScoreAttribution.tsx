@@ -169,7 +169,7 @@ export function ScoreAttribution({ allItems }: { allItems: SentimentItem[] }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2">
         <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
           Realized policy action anchor
         </span>
@@ -185,8 +185,8 @@ export function ScoreAttribution({ allItems }: { allItems: SentimentItem[] }) {
         </span>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-5">
-        <div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="min-w-0">
           <div className="flex items-center gap-1.5 mb-1">
             <Mic className="w-3.5 h-3.5 text-primary" />
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
@@ -209,7 +209,7 @@ export function ScoreAttribution({ allItems }: { allItems: SentimentItem[] }) {
           )}
         </div>
 
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-1.5 mb-1">
             <Database className="w-3.5 h-3.5 text-chart-3" />
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">

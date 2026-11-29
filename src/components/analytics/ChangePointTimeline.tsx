@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { cn } from '@/lib/utils';
+import { useShowMore } from '@/components/analytics/ShowMore';
 import { AlertTriangle } from 'lucide-react';
 import type { SentimentItem } from '@/lib/api/sentiment';
 
@@ -152,7 +153,9 @@ const typeLabels: Record<string, string> = {
 };
 
 export function ChangePointTimeline({ allItems, bank }: ChangePointTimelineProps) {
-  const changePoints = useMemo(() => detectChangePoints(allItems, bank), [allItems, bank]);
+  // Newest first; older shifts on request
+  const changePoints = useMemo(() => detectChangePoints(allItems, bank).reverse(), [allItems, bank]);
+  const { visible, footer } = useShowMore(changePoints, 6);
 
   if (changePoints.length === 0) {
     return (
@@ -164,11 +167,11 @@ export function ChangePointTimeline({ allItems, bank }: ChangePointTimelineProps
 
   return (
     <div className="space-y-2">
-      {changePoints.map((cp, i) => (
+      {visible.map((cp, i) => (
         <div key={i} className="flex items-start gap-3">
           <div className="flex flex-col items-center">
             <div className={cn('w-3 h-3 rounded-full border', typeColors[cp.type])} />
-            {i < changePoints.length - 1 && <div className="w-px h-8 bg-border" />}
+            {i < visible.length - 1 && <div className="w-px h-8 bg-border" />}
           </div>
           <div className="flex-1 pb-3">
             <div className="flex items-center gap-2 flex-wrap">
@@ -197,6 +200,7 @@ export function ChangePointTimeline({ allItems, bank }: ChangePointTimelineProps
           </div>
         </div>
       ))}
+      {footer}
     </div>
   );
 }
