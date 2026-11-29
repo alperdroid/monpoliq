@@ -1,64 +1,141 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Empirical decision model: P(hike) and P(cut) at a meeting from what was known the day before,
-// fitted on the recorded decisions (both banks pooled). Two L2-regularised logistic regressions on
-// standardised features; P(hold) is the remainder. Judged by leave-one-out: every meeting is
-// predicted by a model fitted on all the other meetings, so the reported Brier is out of sample.
-// Features: comms index, stats index, policy anchor, last-word shift before the blackout.
+// Fitted decision model: P(hike) and P(cut) at a meeting from what was known the day before, fitted on
+// every recorded decision since 2017 (POLICY_CALENDAR: the history plus the live calendar, both banks
+// pooled). Two L2-regularised logistic regressions on standardised inputs; P(hold) is the remainder.
+// No AI. Inputs:
+//   comms          the communications index (45-day, as published)
+//   anchor         the rate-action anchor (recent decisions, decayed)
+//   lastWordShift  the last word before the blackout against the weeks before it
+//   lastMove       direction of the previous decision (+1 hike, −1 cut, 0 hold): moves come in runs
+//   shortRate      the 6-month market rate minus the policy rate (Fed: mid of the target range; ECB:
+//                  deposit rate): what markets price for the coming months. Left out when the rates
+//                  could not be loaded.
+// The data channel is not an input: its stored history starts in 2025, so it cannot be fitted on 2017–2024.
+// Judged walk-forward: every meeting from 2019 is predicted by a model fitted only on the meetings before
+// it, so the reported score is what the model would have said at the time.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { publishedIndex } from '@/lib/scoring-weights';
-import { lastWordBeforeBlackout, addDays, type Item } from '@/lib/edge-signals';
-import { brier, actionOf, type Action, type Probs } from '@/lib/track-record';
+import { lastWordBeforeBlackout, addDays, valueAt, type Item, type Obs } from '@/lib/edge-signals';
+import { brier, actionOf, argmax, type Action, type Probs } from '@/lib/track-record';
+import { POLICY_CALENDAR, policyRateOn } from '@/data/meeting-schedule';
 
-export const FEATURES = ['comms', 'stats', 'anchor', 'lastWordShift'] as const;
+export const FEATURES = ['comms', 'anchor', 'lastWordShift', 'lastMove', 'shortRate'] as const;
 export type FeatureName = typeof FEATURES[number];
+export const FEATURE_LABEL: Record<FeatureName, string> = {
+  comms: 'communications index',
+  anchor: 'recent rate actions',
+  lastWordShift: 'last word before the blackout',
+  lastMove: 'direction of the last move',
+  shortRate: '6-month rate minus the policy rate',
+};
+
+type Bank = 'FED' | 'ECB';
+export type ShortRates = Record<Bank, Obs[]>;
 
 export interface MeetingRow {
-  bank: 'FED' | 'ECB';
+  bank: Bank;
   date: string;
-  x: number[];               // FEATURES order
+  x: number[];               // in the order of the features used (FEATURES, without shortRate when no rates)
   outcome: Action | null;    // null for an undecided meeting
 }
 
-/** Features of a meeting as known the day before it (items dated before the meeting only). */
-export function meetingFeatures(items: Item[], bank: 'FED' | 'ECB', meeting: { date: string; bps?: number }): MeetingRow {
+/** Policy rate the market compares with: the Fed's target-range midpoint, the ECB's deposit rate. */
+export const policyLevel = (bank: Bank, date: string) => policyRateOn(bank, date) - (bank === 'FED' ? 0.125 : 0);
+
+/** True when both banks' 6-month series start before the first meeting in the calendar. */
+export function ratesCover(rates: ShortRates | null | undefined): rates is ShortRates {
+  const first = POLICY_CALENDAR[0]?.date ?? '0000';
+  return !!rates && (['FED', 'ECB'] as const).every(b => rates[b]?.length > 0 && rates[b][0].date < first);
+}
+
+export const featuresUsed = (rates: ShortRates | null): FeatureName[] =>
+  rates ? [...FEATURES] : FEATURES.filter(f => f !== 'shortRate');
+
+/** Inputs of a meeting as known the day before it (items dated before the meeting only). */
+export function meetingFeatures(items: Item[], bank: Bank, meeting: { date: string; bps?: number }, rates: ShortRates | null = null): MeetingRow {
   const asOf = addDays(meeting.date, -1);
   const known = items.filter(i => i.bank === bank && i.item_date <= asOf);
   const idx = publishedIndex(known, bank, new Date(asOf + 'T23:59:59Z'));
   const lw = lastWordBeforeBlackout(known, bank, meeting);
-  return {
-    bank, date: meeting.date,
-    x: [idx.text.n ? idx.text.avg : 0, idx.stats.n ? idx.stats.avg : 0, idx.anchor.score, lw.shift ?? 0],
-    outcome: typeof meeting.bps === 'number' ? actionOf(meeting.bps) : null,
-  };
+  let prev: number | null = null;
+  for (const m of POLICY_CALENDAR) {
+    if (m.date >= meeting.date) break;
+    if (m.bank === bank && typeof m.bps === 'number') prev = m.bps;
+  }
+  const x = [idx.text.n ? idx.text.avg : 0, idx.anchor.score, lw.shift ?? 0, prev == null ? 0 : Math.sign(prev)];
+  if (rates) {
+    const r = valueAt(rates[bank], asOf);
+    x.push(r == null ? 0 : Math.round((r - policyLevel(bank, asOf)) * 1000) / 1000);
+  }
+  return { bank, date: meeting.date, x, outcome: typeof meeting.bps === 'number' ? actionOf(meeting.bps) : null };
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
 
-interface Logit { w: number[]; b: number; mean: number[]; sd: number[] }
+export interface Logit { w: number[]; b: number; mean: number[]; sd: number[] }
 
-/** L2-regularised logistic regression by gradient descent on standardised features. */
-export function fitLogit(X: number[][], y: number[], lambda = 1, iters = 3000, lr = 0.1): Logit {
-  const k = X[0]?.length ?? 0;
-  const mean = Array.from({ length: k }, (_, j) => X.reduce((s, r) => s + r[j], 0) / X.length);
-  const sd = Array.from({ length: k }, (_, j) => Math.sqrt(X.reduce((s, r) => s + (r[j] - mean[j]) ** 2, 0) / X.length) || 1);
-  const Z = X.map(r => r.map((v, j) => (v - mean[j]) / sd[j]));
-  const w = new Array(k).fill(0);
-  // start the intercept at the base rate, so a rare event is not pushed toward 50%
-  const rate = Math.min(0.99, Math.max(0.01, y.reduce((s, v) => s + v, 0) / y.length));
-  let b = Math.log(rate / (1 - rate));
-  const n = X.length;
-  for (let it = 0; it < iters; it++) {
-    const gw = new Array(k).fill(0); let gb = 0;
-    for (let i = 0; i < n; i++) {
-      const p = sigmoid(b + Z[i].reduce((s, z, j) => s + z * w[j], 0));
-      const e = p - y[i];
-      gb += e; for (let j = 0; j < k; j++) gw[j] += e * Z[i][j];
+/** Solves A·x = v by Gaussian elimination with partial pivoting (A is small and positive definite here). */
+function solve(A: number[][], v: number[]): number[] {
+  const n = v.length, M = A.map((r, i) => [...r, v[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = c + 1; r < n; r++) {
+      const f = M[r][c] / M[c][c];
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
     }
-    for (let j = 0; j < k; j++) w[j] -= lr * (gw[j] / n + (lambda / n) * w[j]);
-    b -= lr * (gb / n);
   }
-  return { w, b, mean, sd };
+  const x = new Array(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) x[r] = (M[r][n] - M[r].slice(r + 1, n).reduce((s, a, k) => s + a * x[r + 1 + k], 0)) / M[r][r];
+  return x;
+}
+
+/**
+ * L2-regularised logistic regression on standardised inputs, fitted exactly by Newton's method:
+ * minimises Σ log loss + (λ/2)·|w|² (the intercept is not penalised).
+ */
+export function fitLogit(X: number[][], y: number[], lambda = 1): Logit {
+  const n = X.length, k = X[0]?.length ?? 0;
+  const mean = Array.from({ length: k }, (_, j) => X.reduce((s, r) => s + r[j], 0) / n);
+  const sd = Array.from({ length: k }, (_, j) => Math.sqrt(X.reduce((s, r) => s + (r[j] - mean[j]) ** 2, 0) / n) || 1);
+  const pos = y.reduce((s, v) => s + v, 0);
+  // no events (or only events) to learn from: a constant, smoothed base rate
+  if (pos === 0 || pos === n) {
+    const rate = (pos + 0.5) / (n + 1);
+    return { w: new Array(k).fill(0), b: Math.log(rate / (1 - rate)), mean, sd };
+  }
+  const Z = X.map(r => [1, ...r.map((v, j) => (v - mean[j]) / sd[j])]);
+  const rate = pos / n;
+  let beta = [Math.log(rate / (1 - rate)), ...new Array(k).fill(0)];
+  const loss = (bt: number[]) => Z.reduce((s, z, i) => {
+    const p = Math.min(1 - 1e-12, Math.max(1e-12, sigmoid(z.reduce((a, v, j) => a + v * bt[j], 0))));
+    return s - (y[i] ? Math.log(p) : Math.log(1 - p));
+  }, 0) + (lambda / 2) * bt.slice(1).reduce((s, v) => s + v * v, 0);
+  let f = loss(beta);
+  for (let it = 0; it < 100; it++) {
+    const g = new Array(k + 1).fill(0);
+    const H = Array.from({ length: k + 1 }, () => new Array(k + 1).fill(0));
+    Z.forEach((z, i) => {
+      const p = sigmoid(z.reduce((a, v, j) => a + v * beta[j], 0)), e = p - y[i], w = p * (1 - p);
+      for (let a = 0; a <= k; a++) { g[a] += e * z[a]; for (let b = 0; b <= k; b++) H[a][b] += w * z[a] * z[b]; }
+    });
+    for (let j = 1; j <= k; j++) { g[j] += lambda * beta[j]; H[j][j] += lambda; }
+    H[0][0] += 1e-9;
+    const step = solve(H, g);
+    // backtrack until the loss falls (pure Newton can overshoot on nearly separable data)
+    let t = 1, next = beta, fn = f;
+    for (let h = 0; h < 30; h++, t /= 2) {
+      next = beta.map((v, j) => v - t * step[j]);
+      fn = loss(next);
+      if (fn <= f) break;
+    }
+    const moved = Math.max(...next.map((v, j) => Math.abs(v - beta[j])));
+    beta = next; f = fn;
+    if (moved < 1e-9) break;
+  }
+  return { w: beta.slice(1), b: beta[0], mean, sd };
 }
 
 export const predictLogit = (m: Logit, x: number[]) => sigmoid(m.b + x.reduce((s, v, j) => s + ((v - m.mean[j]) / m.sd[j]) * m.w[j], 0));
@@ -84,35 +161,77 @@ export function predictDecision(m: DecisionModel, x: number[]): Probs {
 }
 
 export interface Evaluation {
+  /** First meeting judged. */
+  from: string | null;
   n: number;
   moves: number;
-  /** Mean leave-one-out Brier of the fitted model. */
+  /** Hikes and cuts the model's most likely outcome got right. */
+  movesCalled: number;
+  /** Mean walk-forward Brier of the fitted model. */
   brier: number | null;
   /** Mean Brier of "no change" on the same meetings. */
   brierHold: number | null;
   hitRate: number | null;
-  rows: { bank: string; date: string; outcome: Action; probs: Probs; brier: number }[];
+  rows: { bank: string; date: string; outcome: Action; probs: Probs; brier: number; hit: boolean }[];
 }
 
-/** Leave-one-out: each decided meeting predicted by a model fitted on all the others. */
-export function leaveOneOut(rows: MeetingRow[], lambda = 1): Evaluation {
-  const decided = rows.filter(r => r.outcome);
+export const WALK_FORWARD_FROM = '2019-01-01';
+
+/** Walk-forward: each decided meeting from `from` on predicted by a model fitted only on the meetings before it. */
+export function walkForward(rows: MeetingRow[], from = WALK_FORWARD_FROM, lambda = 1): Evaluation {
+  const decided = rows.filter(r => r.outcome).sort((a, b) => a.date.localeCompare(b.date));
   const out: Evaluation['rows'] = [];
-  for (let i = 0; i < decided.length; i++) {
-    const train = decided.filter((_, j) => j !== i);
-    if (!train.some(r => r.outcome === 'hike') && !train.some(r => r.outcome === 'cut')) continue;
-    const m = fitDecisionModel(train, lambda);
-    const probs = predictDecision(m, decided[i].x);
-    out.push({ bank: decided[i].bank, date: decided[i].date, outcome: decided[i].outcome!, probs, brier: brier(probs, decided[i].outcome!) });
+  for (const r of decided) {
+    if (r.date < from) continue;
+    const train = decided.filter(t => t.date < r.date);
+    if (train.length < 10) continue;
+    const probs = predictDecision(fitDecisionModel(train, lambda), r.x);
+    out.push({ bank: r.bank, date: r.date, outcome: r.outcome!, probs, brier: brier(probs, r.outcome!), hit: argmax(probs) === r.outcome });
   }
   const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((s, x) => s + x, 0) / xs.length * 1000) / 1000 : null);
-  const argmax = (p: Probs): Action => (p.hike > p.hold && p.hike > p.cut ? 'hike' : p.cut > p.hold ? 'cut' : 'hold');
+  const moves = out.filter(r => r.outcome !== 'hold');
   return {
+    from: out[0]?.date ?? null,
     n: out.length,
-    moves: out.filter(r => r.outcome !== 'hold').length,
+    moves: moves.length,
+    movesCalled: moves.filter(r => r.hit).length,
     brier: mean(out.map(r => r.brier)),
     brierHold: mean(out.map(r => brier({ hike: 0, hold: 1, cut: 0 }, r.outcome))),
-    hitRate: mean(out.map(r => (argmax(r.probs) === r.outcome ? 1 : 0))),
+    hitRate: mean(out.map(r => (r.hit ? 1 : 0))),
     rows: out,
   };
+}
+
+/** Standardised weights of the full fit, largest first: what moves the hike and cut odds. */
+export function drivers(m: DecisionModel, features: FeatureName[]): { feature: FeatureName; hike: number; cut: number }[] {
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return features.map((f, j) => ({ feature: f, hike: r2(m.hike.w[j] ?? 0), cut: r2(m.cut.w[j] ?? 0) }))
+    .sort((a, b) => Math.max(Math.abs(b.hike), Math.abs(b.cut)) - Math.max(Math.abs(a.hike), Math.abs(a.cut)));
+}
+
+export interface NextCall { bank: 'FED' | 'ECB'; date: string; probs: Probs }
+export interface FittedOutlook {
+  evaluation: Evaluation;
+  next: NextCall[];
+  features: FeatureName[];
+  /** Whether the 6-month market rates were available (else the model runs without them). */
+  withRates: boolean;
+  /** Decided meetings the final model was fitted on. */
+  fittedOn: number;
+  drivers: ReturnType<typeof drivers>;
+}
+
+/** Fit on every decided meeting since 2017, judge walk-forward, and call each bank's next meeting (no AI). */
+export function fittedOutlook(allItems: unknown[], rates: ShortRates | null, today = new Date().toISOString().slice(0, 10)): FittedOutlook {
+  const items = allItems as Item[];
+  const r = ratesCover(rates) ? rates : null;
+  const features = featuresUsed(r);
+  const rows = POLICY_CALENDAR.filter(m => typeof m.bps === 'number').map(m => meetingFeatures(items, m.bank, m, r));
+  const evaluation = walkForward(rows);
+  const model = fitDecisionModel(rows);
+  const next = (['FED', 'ECB'] as const).flatMap(b => {
+    const m = POLICY_CALENDAR.find(x => x.bank === b && x.date > today && typeof x.bps !== 'number');
+    return m ? [{ bank: b, date: m.date, probs: predictDecision(model, meetingFeatures(items, b, m, r).x) }] : [];
+  });
+  return { evaluation, next, features, withRates: !!r, fittedOn: model.n, drivers: drivers(model, features) };
 }

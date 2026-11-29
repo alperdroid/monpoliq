@@ -21,7 +21,7 @@ function View({ title, note, probs, loading, empty }: { title: string; note: str
   );
 }
 
-/** The next decision three ways: fitted on the record (no AI), the Gemini model, and published market pricing. */
+/** The next decision three ways: fitted on the decisions since 2017 (no AI), the Gemini model, and published market pricing. */
 export function NextDecisionCompare({ fitted, fitting }: { fitted: NextCall[] | undefined; fitting: boolean }) {
   const ai = useQuery({ queryKey: ['ai-predictions'], queryFn: fetchAIPredictions, staleTime: 1000 * 60 * 30, retry: 1 });
   const market = useQuery({ queryKey: ['market-sentiment'], queryFn: fetchMarketData, staleTime: 1000 * 60 * 30, retry: 1 });
@@ -49,9 +49,9 @@ export function NextDecisionCompare({ fitted, fitting }: { fitted: NextCall[] | 
               </div>
               {f && <span className="text-xs text-muted-foreground">Next decision <span className="text-foreground font-medium">{shortDate(f.date)}</span></span>}
             </div>
-            <View title="Fitted model" note="logistic, judged out of sample · no AI" probs={f?.probs ?? null} loading={fitting}
+            <View title="Fitted model" note="fitted on decisions since 2017, tested walk-forward · no AI" probs={f?.probs ?? null} loading={fitting}
               empty="Not enough decided meetings to fit." />
-            <View title="Main model" note="Gemini reading the scores and calendar" probs={aiProbs(b)} loading={ai.isLoading}
+            <View title="AI model" note="Gemini reading the scores, calendar and short rates" probs={aiProbs(b)} loading={ai.isLoading}
               empty="Unavailable right now." />
             <View title="Market pricing" note="published futures / OIS odds, found by search" probs={marketProbs(b)} loading={market.isLoading}
               empty="No published pricing found; never estimated." />

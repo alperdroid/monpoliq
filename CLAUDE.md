@@ -32,12 +32,17 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   GEMINI_API_KEY is set (AI Studio key, free tier; GEMINI_MODEL, default gemini-3-flash-preview), else the
   Lovable gateway (LOVABLE_API_KEY). market-futures takes market-implied probabilities only from published
   pricing found through Google Search grounding (sources in web_sources); without a grounded search they stay
-  null, never estimated. Cached 4h in analysis_cache.
+  null, never estimated. Cached 4h in analysis_cache. monetary-intelligence (v8) also gets the published short rates
+  against the policy rate (fetchCurve, _shared/market-data.ts) and is told that moves are common (Fed 30 of 80
+  meetings, ECB 21 of 79 since 2017): its old prompt leaned on "sound cautious while holding" and called a hold
+  before every 2026 hike.
 - Market rates come from _shared/market-data.ts only: FRED (DFF, DFEDTARU, DTB3, DTB6, DGS1, DGS2; API key, else the
   public fredgraph CSV) and the ECB Data Portal (€STR, DFR, AAA spot curve). ois-curve is built from it with no AI
   (market curve vs the model's next-meeting path). Never ask a model for rates or prices.
-  Browser fallback for the Edge Signals 2-year yields only (src/lib/market-history-client.ts), used when the
-  market-history function cannot be reached: US Treasury daily par yield curve (the DGS2 source) and the same ECB series.
+  market-history returns the curve (~2 years), long2y (2-year since 2019, Edge Signals) and short6m (6-month since
+  2016-09: DTB6 and AAA SR_6M, the fitted model). Browser fallback (src/lib/market-history-client.ts, loaded through
+  src/lib/api/market-history.ts) when the function cannot be reached or lacks a series: US Treasury daily par yield
+  curve (2 Yr / 6 Mo columns) and the same ECB series.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): who moves first, words or yields
   (src/lib/tone-yield.ts: weekly tone FLOW, not the 45-day index, whose window echoes items back ~6 weeks later, read as
   its SHIFT against the previous 8 weeks, since tone levels track yield trends at every lag; vs the 2-year yield since
@@ -66,9 +71,12 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - dissent_history (FED) is rebuilt from the FOMC statements by sentiment-analysis mode 'rebuild-dissents' (admin; dry run
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
 - Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
-  Fitted decision model (src/lib/empirical-model.ts, no AI): logistic P(hike)/P(cut) from comms, stats, anchor and
-  last-word shift as known the day before each meeting, judged leave-one-out. Pivot/multi-horizon panels are AI
-  estimates and say so.
+  Fitted decision model (src/lib/empirical-model.ts, no AI): logistic P(hike)/P(cut) fitted on every decision since
+  2017 (POLICY_CALENDAR), inputs as known the day before each meeting: comms index, rate-action anchor, last-word
+  shift, direction of the last move and the 6-month rate minus the policy rate (Fed range midpoint, ECB deposit rate;
+  dropped when the rates cannot be loaded). The data channel is not an input: its stored history starts in 2025.
+  Judged walk-forward from 2019 (each meeting from earlier meetings only), never leave-one-out, which leaks the future.
+  Exact Newton fit. Pivot/multi-horizon panels are AI estimates and say so.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
 - Data channel of the index (statsAggregate in BOTH scoring-weights files; decided Nov 2026): economic releases only
@@ -87,6 +95,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the policy anchor and the rate facts in the
   predictions prompt (currentPolicyRate()). Predictions, alerts and the Dashboard all read publishedIndex().
+  Decisions from 2017 to Jan 2025 are in DECISION_HISTORY (meeting-schedule.ts, checked against the stored
+  statements); POLICY_CALENDAR = history + calendar feeds the browser anchor at past dates and the fitted model, and
+  policyRateOn() must add up to the backend's currentPolicyRate() (test). Pages that list meetings keep CENTRAL_BANK_MEETINGS.
 - SCORER_MODE secret: shadow | frozen | frozen-only | ai. MEMBER_SOURCE: bis (default) | both | ai | off.
   Member communications come from BIS speeches (real URL, full text) and, for the FED, presidents' speeches
   on the regional banks' own sites (_shared/fed-speeches.ts), kept only if by the bank's current president

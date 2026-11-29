@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { publishedIndex, currentPolicyRate, MEETINGS_2026, POLICY_ACTIONS } from "../_shared/scoring-weights.ts";
 import { aiToolCall, AIUnavailable, unavailableBody } from "../_shared/ai.ts";
+import { fetchCurve, type MarketCurve } from "../_shared/market-data.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -67,7 +68,7 @@ serve(async (req) => {
     const latestStatDate = stats.length ? stats[0].item_date : "none";
     const scoreHash = scores.map((s: any) => `${s.bank}:${s.score_1_avg}:${s.score_2_avg}`).join("|");
     const todayISO = new Date().toISOString().split("T")[0];
-    const dailySuffix = `daily:${todayISO}:v7`;
+    const dailySuffix = `daily:${todayISO}:v8`;
     const dataHash = `${comms.length}|${stats.length}|${latestCommDate}|${latestStatDate}|r7:${recent7}|${scoreHash}|${dailySuffix}`;
 
     // Check cache: return ONLY if same data hash AND less than 2h old (anti-stickiness)
@@ -107,6 +108,25 @@ serve(async (req) => {
     } catch (e) {
       console.log("market-futures fetch failed:", e instanceof Error ? e.message : e);
     }
+
+    // ── 2b'. Published short rates (FRED, ECB Data Portal) against the policy rate: what markets price ──
+    const curveStart = new Date(Date.now() - 21 * 86400000).toISOString().split("T")[0];
+    const fredKey = Deno.env.get("FRED_API_KEY") || undefined;
+    const [fedCurve, ecbCurve] = await Promise.all((["FED", "ECB"] as const).map(b =>
+      fetchCurve(b, curveStart, fredKey).catch((e) => { console.log(`market curve ${b} failed:`, e instanceof Error ? e.message : e); return null; })));
+    const curveSummary = (c: MarketCurve | null, bank: "FED" | "ECB") => {
+      if (!c || c.policy_rate == null) return { text: `${bank}: market rates unavailable.`, data: null };
+      // the Fed's policy rate is a range: compare with its midpoint
+      const level = bank === "FED" ? c.policy_rate - 0.125 : c.policy_rate;
+      const pts = c.points.filter(p => p.tenor !== "Spot" && p.rate != null)
+        .map(p => ({ tenor: p.tenor, rate: p.rate!, date: p.date, spread_bp: Math.round((p.rate! - level) * 100) }));
+      const name = bank === "FED" ? `target range midpoint ${level.toFixed(3)}%` : `deposit rate ${level.toFixed(2)}%`;
+      return {
+        text: `${bank} (${name}): ${pts.map(p => `${p.tenor} ${p.rate.toFixed(2)}% (${p.spread_bp >= 0 ? "+" : ""}${p.spread_bp}bp)`).join(", ")}${pts[0]?.date ? `, as of ${pts[0].date}` : ""}`,
+        data: { policy_level: level, points: pts },
+      };
+    };
+    const fedRates = curveSummary(fedCurve, "FED"), ecbRates = curveSummary(ecbCurve, "ECB");
 
     // ── 2c. Days to next FED / ECB meeting (drives market-weight blending) ──
     // Verified decision dates, shared with the scoring anchor (_shared/scoring-weights.ts)
@@ -169,8 +189,9 @@ serve(async (req) => {
 POLICY FACTS (from the verified decision calendar, as of ${todayISO}):
 - Fed: target range ${currentPolicyRate("FED")}. Last decisions: ${recentActions("FED")}. Next FOMC decision: ${nextMeeting("FED") ?? "not scheduled"}.
 - ECB: deposit facility rate ${currentPolicyRate("ECB")}. Last decisions: ${recentActions("ECB")}. Next Governing Council decision: ${nextMeeting("ECB") ?? "not scheduled"}.
-- Read the direction of the cycle from these decisions, the communication scores and the market pricing below; do not assume the cycle continues or ends.
-- A dovish communication tone does NOT automatically mean a cut is imminent, nor a hawkish one a hike — central banks can sound cautious while holding.
+- Read the direction of the cycle from these decisions, the communication scores and the market rates below; do not assume the cycle continues or ends.
+- Rate moves are common, not exceptions: from 2017 to 2026 the Fed moved at 30 of 80 meetings and the ECB at 21 of 79. Weigh the evidence for a hike or a cut as seriously as the evidence for a hold; never default to a hold.
+- Market rates are the best single guide to the next decision: a 6-month or 1-year rate above the policy rate means markets expect hikes over that horizon, below it means cuts. The communication and data scores show whether members lean the same way.
 - For the ECB, pay close attention to individual Governing Council members' speeches (e.g. Bundesbank, Banque de France, DNB) — these often signal policy shifts before official ECB statements.
 
 CRITICAL EUR/USD LOGIC — you MUST follow this:
@@ -189,11 +210,6 @@ MARKET EXPECTATIONS & GEOPOLITICAL RISKS:
 - For Fed and ECB decisions: include ONE sentence about relevant geopolitical factors affecting policy
 - For EUR/USD: include ONE sentence about geopolitical effects on the currency pair
 - For US 10Y Treasury: include ONE sentence about either geopolitical risk or fiscal policy effects
-
-PREDICTION STABILITY:
-- Only generate new predictions if data has changed or significant external events warrant it
-- Maintain consistency with underlying sentiment scores unless external shocks override
-- Dovish tone alone does NOT justify high cut probability — data dependency means the Fed can sound cautious while holding
 
 Submit your answer through the submit_predictions tool; it has this shape:
 {
@@ -229,9 +245,9 @@ Submit your answer through the submit_predictions tool; it has this shape:
 }
 
 Probabilities for each bank MUST sum to 1.0. Base your analysis on, in this priority order:
-1. Communication sentiment scores from this dataset (negative = dovish, positive = hawkish) — PRIMARY signal
-2. Statistical/economic data trends from this dataset — PRIMARY signal
-3. Live market futures snapshot (pricing of next decision, EUR/USD, US 10Y) — calibrate probabilities against market
+1. Published market rates (short rates against the policy rate) and any published futures pricing — PRIMARY signal for the next decision
+2. Communication sentiment scores from this dataset (negative = dovish, positive = hawkish) — PRIMARY signal
+3. Statistical/economic data from this dataset
 4. Sentiment score differential logic for EUR/USD (more dovish sentiment = currency weakens)
 5. Geopolitical risk assessment
 6. Minutes language shift analysis — newly added/removed phrases signal evolving policy priorities
@@ -279,13 +295,18 @@ ${summarizeItems(ecbStats)}
 
 ${formatMinutesDiff(ecbMinutesDiff, "ECB")}
 
+## MARKET RATES (published: FRED and ECB Data Portal; spread to the policy rate in brackets)
+${fedRates.text}
+${ecbRates.text}
+A positive spread at 6 months or 1 year means markets price hikes within that horizon; a negative one, cuts.
+
 ## LIVE MARKET FUTURES SNAPSHOT (factor this into your reasoning)
 ${marketSnapshot || "(market snapshot unavailable)"}
 
 ## MEETING DISTANCE (calibrate confidence + market-weight accordingly)
 - Days to next FOMC: ${fedDays} → market blending weight: ${fedMktW}
 - Days to next ECB: ${ecbDays} → market blending weight: ${ecbMktW}
-- When a meeting is < 14 days away, market pricing should dominate. When > 30 days, communications dominate.
+- When a meeting is < 14 days away, market pricing should dominate. When > 30 days, communications and market rates together.
 ${fedMktProbs ? `- FED market-implied probs: hike=${fedMktProbs.hike}, hold=${fedMktProbs.hold}, cut=${fedMktProbs.cut}` : ""}
 ${ecbMktProbs ? `- ECB market-implied probs: hike=${ecbMktProbs.hike}, hold=${ecbMktProbs.hold}, cut=${ecbMktProbs.cut}` : ""}
 
@@ -429,7 +450,9 @@ Consider current market expectations, geopolitical tensions, and any emerging ri
 
     // Add metadata
     prediction.generated_at = new Date().toISOString();
-    prediction.model_version = "v7";
+    prediction.model_version = "v8";
+    // the published short rates the prediction saw (FRED / ECB Data Portal)
+    prediction.market_rates = { fed: fedRates.data, ecb: ecbRates.data };
     // Published market pricing of the next meeting at the time of this prediction: the track
     // record's market benchmark (null when no sourced pricing was found).
     prediction.market_snapshot = {

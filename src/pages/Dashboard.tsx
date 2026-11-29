@@ -97,7 +97,7 @@ const Dashboard = () => {
         </div>
         {ev && ev.n > 0 && (
           <p className="text-[11px] text-muted-foreground">
-            Fitted odds, out of sample over {ev.n} meetings: Brier <span className="font-mono text-foreground">{ev.brier?.toFixed(2)}</span> vs
+            Fitted odds, tested walk-forward on {ev.n} meetings since {ev.from?.slice(0, 4)}: Brier <span className="font-mono text-foreground">{ev.brier?.toFixed(2)}</span> vs
             {' '}<span className="font-mono">{ev.brierHold?.toFixed(2)}</span> for "no change" · <Link to="/predictions" className="text-primary hover:underline">track record</Link>
           </p>
         )}

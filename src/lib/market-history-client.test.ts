@@ -13,6 +13,11 @@ describe('market-history-client parsers', () => {
     ]);
   });
 
+  it('reads another tenor by its column name', () => {
+    const csv = 'Date,"3 Mo","6 Mo","2 Yr"\n11/27/2026,4.30,4.33,4.69\n';
+    expect(parseTreasuryCsv(csv, '6 Mo')).toEqual([{ date: '2026-11-27', value: 4.33 }]);
+  });
+
   it('returns nothing when the column is missing', () => {
     expect(parseTreasuryCsv('Date,"10 Yr"\n11/27/2026,4.94')).toEqual([]);
   });

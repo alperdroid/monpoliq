@@ -2,7 +2,7 @@
 // Layer 3 normalization: dynamic time-decay × contextual document tier ×
 // statistical reliability weight.
 
-import { CENTRAL_BANK_MEETINGS } from '@/data/meeting-schedule';
+import { POLICY_CALENDAR } from '@/data/meeting-schedule';
 
 export interface WeightableItem {
   bank: string;
@@ -22,7 +22,7 @@ const daysBetween = (a: Date, b: Date) => (a.getTime() - b.getTime()) / DAY;
 
 /** Half-life shortens near a decision and resets right after one. */
 export function dynamicHalfLife(bank: string, now: Date = new Date()): number {
-  const dates = CENTRAL_BANK_MEETINGS
+  const dates = POLICY_CALENDAR
     .filter(m => m.bank === bank.toUpperCase())
     .map(m => new Date(m.date + 'T00:00:00Z'));
 
@@ -216,7 +216,7 @@ export function statsAggregate(sub: WeightableItem[], bank?: string, now: Date =
 // ── Layer 4: Aggregate = α·S_text + (1−α)·S_stats (mirrors the edge function) ──
 /** Decision date of the bank's most recent policy meeting, or null. */
 export function lastMeetingDate(bank: string, now: Date = new Date()): string | null {
-  const past = CENTRAL_BANK_MEETINGS
+  const past = POLICY_CALENDAR
     .filter(m => m.bank === bank.toUpperCase() && m.date <= now.toISOString().split('T')[0])
     .map(m => m.date)
     .sort();
@@ -286,7 +286,7 @@ export interface PolicyAnchor {
 }
 
 export function policyActionAnchor(bank: string, now: Date = new Date()): PolicyAnchor {
-  const actions = CENTRAL_BANK_MEETINGS
+  const actions = POLICY_CALENDAR
     .filter(m => m.bank === bank.toUpperCase() && typeof m.bps === 'number')
     .map(m => ({ date: m.date, bps: m.bps as number }));
   let num = 0;

@@ -1,32 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { CENTRAL_BANK_MEETINGS } from '@/data/meeting-schedule';
-import { meetingFeatures, leaveOneOut, fitDecisionModel, predictDecision, type Evaluation } from '@/lib/empirical-model';
-import type { Probs } from '@/lib/track-record';
-import type { Item } from '@/lib/edge-signals';
+import { fittedOutlook } from '@/lib/empirical-model';
+import { useMarketHistory } from '@/lib/api/market-history';
 import type { SentimentItem } from '@/lib/api/sentiment';
 
-export interface NextCall { bank: 'FED' | 'ECB'; date: string; probs: Probs }
-export interface FittedOutlook { evaluation: Evaluation; next: NextCall[] }
+export type { NextCall, FittedOutlook } from '@/lib/empirical-model';
 
-/** Fit on every decided meeting, judge leave-one-out, and call each bank's next meeting (no AI). */
-export function fittedOutlook(allItems: SentimentItem[], today = new Date().toISOString().slice(0, 10)): FittedOutlook {
-  const items = allItems as unknown as Item[];
-  const rows = CENTRAL_BANK_MEETINGS.filter(m => typeof m.bps === 'number').map(m => meetingFeatures(items, m.bank as 'FED' | 'ECB', m));
-  const evaluation = leaveOneOut(rows, 1);
-  const model = fitDecisionModel(rows, 1);
-  const next = (['FED', 'ECB'] as const).flatMap(b => {
-    const m = CENTRAL_BANK_MEETINGS.find(x => x.bank === b && x.date > today);
-    return m ? [{ bank: b, date: m.date, probs: predictDecision(model, meetingFeatures(items, b, m).x) }] : [];
-  });
-  return { evaluation, next };
-}
-
-/** Cached across pages: the fit runs once per data load. */
+/** Cached across pages: the fit runs once per data load, after the market rates have arrived (or failed). */
 export function useFittedModel(allItems: SentimentItem[] | undefined) {
-  return useQuery({
-    queryKey: ['fitted-outlook', allItems?.length ?? 0, allItems?.[0]?.item_date ?? ''],
-    enabled: !!allItems?.length,
-    queryFn: () => fittedOutlook(allItems!),
+  const market = useMarketHistory();
+  const rates = market.data?.short6m ?? null;
+  const q = useQuery({
+    queryKey: ['fitted-outlook', allItems?.length ?? 0, allItems?.[0]?.item_date ?? '', rates ? `${rates.FED.length}:${rates.ECB.length}` : 'none'],
+    enabled: !!allItems?.length && !market.isLoading,
+    queryFn: () => fittedOutlook(allItems!, rates),
     staleTime: Infinity,
   });
+  // still loading while the rates are on their way, not "nothing to fit"
+  return { ...q, isLoading: q.isLoading || market.isLoading || (!!allItems?.length && q.isPending) };
 }

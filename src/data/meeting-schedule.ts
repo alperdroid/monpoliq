@@ -60,6 +60,56 @@ export const CENTRAL_BANK_MEETINGS = ([
   { id: 'ecb-2027-12-16', bank: 'ECB', date: '2027-12-16', label: 'ECB Dec 2027', decision: null },
 ] satisfies CentralBankMeeting[]).sort((a, b) => a.date.localeCompare(b.date) || a.bank.localeCompare(b.bank));
 
+/**
+ * Decisions before the calendar above (Fed upper bound, ECB deposit facility rate; bps).
+ * Checked against the stored FOMC statements and ECB "Monetary policy decisions" (the decision reader's
+ * direction on each); the Fed's 2020-03-03 inter-meeting cut has no stored statement. Used where history
+ * matters: the rate-action anchor at past dates and the fitted decision model. Pages that list meetings
+ * keep CENTRAL_BANK_MEETINGS.
+ */
+const HISTORY: Record<CentralBank, string> = {
+  FED: `2017-02-01 0, 2017-03-15 25, 2017-05-03 0, 2017-06-14 25, 2017-07-26 0, 2017-09-20 0, 2017-11-01 0, 2017-12-13 25,
+    2018-01-31 0, 2018-03-21 25, 2018-05-02 0, 2018-06-13 25, 2018-08-01 0, 2018-09-26 25, 2018-11-08 0, 2018-12-19 25,
+    2019-01-30 0, 2019-03-20 0, 2019-05-01 0, 2019-06-19 0, 2019-07-31 -25, 2019-09-18 -25, 2019-10-30 -25, 2019-12-11 0,
+    2020-01-29 0, 2020-03-03 -50, 2020-03-15 -100, 2020-04-29 0, 2020-06-10 0, 2020-07-29 0, 2020-09-16 0, 2020-11-05 0, 2020-12-16 0,
+    2021-01-27 0, 2021-03-17 0, 2021-04-28 0, 2021-06-16 0, 2021-07-28 0, 2021-09-22 0, 2021-11-03 0, 2021-12-15 0,
+    2022-01-26 0, 2022-03-16 25, 2022-05-04 50, 2022-06-15 75, 2022-07-27 75, 2022-09-21 75, 2022-11-02 75, 2022-12-14 50,
+    2023-02-01 25, 2023-03-22 25, 2023-05-03 25, 2023-06-14 0, 2023-07-26 25, 2023-09-20 0, 2023-11-01 0, 2023-12-13 0,
+    2024-01-31 0, 2024-03-20 0, 2024-05-01 0, 2024-06-12 0, 2024-07-31 0, 2024-09-18 -50, 2024-11-07 -25, 2024-12-18 -25,
+    2025-01-29 0`,
+  ECB: `2017-01-19 0, 2017-03-09 0, 2017-04-27 0, 2017-06-08 0, 2017-07-20 0, 2017-09-07 0, 2017-10-26 0, 2017-12-14 0,
+    2018-01-25 0, 2018-03-08 0, 2018-04-26 0, 2018-06-14 0, 2018-07-26 0, 2018-09-13 0, 2018-10-25 0, 2018-12-13 0,
+    2019-01-24 0, 2019-03-07 0, 2019-04-10 0, 2019-06-06 0, 2019-07-25 0, 2019-09-12 -10, 2019-10-24 0, 2019-12-12 0,
+    2020-01-23 0, 2020-03-12 0, 2020-04-30 0, 2020-06-04 0, 2020-07-16 0, 2020-09-10 0, 2020-10-29 0, 2020-12-10 0,
+    2021-01-21 0, 2021-03-11 0, 2021-04-22 0, 2021-06-10 0, 2021-07-22 0, 2021-09-09 0, 2021-10-28 0, 2021-12-16 0,
+    2022-02-03 0, 2022-03-10 0, 2022-04-14 0, 2022-06-09 0, 2022-07-21 50, 2022-09-08 75, 2022-10-27 75, 2022-12-15 50,
+    2023-02-02 50, 2023-03-16 50, 2023-05-04 25, 2023-06-15 25, 2023-07-27 25, 2023-09-14 25, 2023-10-26 0, 2023-12-14 0,
+    2024-01-25 0, 2024-03-07 0, 2024-04-11 0, 2024-06-06 -25, 2024-07-18 0, 2024-09-12 -25, 2024-10-17 -25, 2024-12-12 -25,
+    2025-01-30 -25`,
+};
+
+const actionWord = (bps: number) => (bps > 0 ? `Hike ${bps}bp` : bps < 0 ? `Cut ${-bps}bp` : 'Hold');
+
+export const DECISION_HISTORY: CentralBankMeeting[] = (['FED', 'ECB'] as const).flatMap(bank =>
+  HISTORY[bank].split(',').map(entry => {
+    const [date, bps] = entry.trim().split(/\s+/);
+    const name = bank === 'FED' ? 'FOMC' : 'ECB';
+    return { id: `${bank.toLowerCase()}-${date}`, bank, date, label: `${name} ${date.slice(0, 7)} — ${actionWord(+bps)}`, decision: actionWord(+bps), bps: +bps };
+  }));
+
+/** Every meeting, history included, oldest first: what the anchor and the fitted model read. */
+export const POLICY_CALENDAR: CentralBankMeeting[] = [...DECISION_HISTORY, ...CENTRAL_BANK_MEETINGS]
+  .sort((a, b) => a.date.localeCompare(b.date) || a.bank.localeCompare(b.bank));
+
+/** Policy rate before the first decision in POLICY_CALENDAR (Fed: upper bound of the target range; ECB: deposit rate). */
+const RATE_AT_START: Record<CentralBank, number> = { FED: 0.75, ECB: -0.40 };
+
+/** Policy rate after every decision dated on or before `date` (Fed: upper bound; ECB: deposit facility rate), %. */
+export function policyRateOn(bank: CentralBank, date: string): number {
+  const bps = POLICY_CALENDAR.filter(m => m.bank === bank && m.date <= date && typeof m.bps === 'number').reduce((s, m) => s + (m.bps as number), 0);
+  return Math.round((RATE_AT_START[bank] + bps / 100) * 100) / 100;
+}
+
 export function isMeetingPast(meeting: CentralBankMeeting, now = new Date()): boolean {
   const daysSinceMeeting = (now.getTime() - new Date(`${meeting.date}T12:00:00`).getTime()) / (1000 * 60 * 60 * 24);
   return meeting.decision !== null || daysSinceMeeting >= 5;
