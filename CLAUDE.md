@@ -22,9 +22,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   them on policy. The scored text is the speaker's attributed sentences, stored in policy_dimensions.source_text,
   with the result in policy_dimensions.source_resolution. Unverified remarks keep the AI summary, get no URL and
   are marked verified:false. Never score a remark from an unverified URL. Admin mode: resolve-remarks.
-- Gemini (LOVABLE_API_KEY) is allowed ONLY for: scraping/discovery (member-remark search,
+- Gemini is allowed ONLY for: scraping/discovery (member-remark search,
   cross-language dedup, ECB URL fallback) and SEP projections (isSepDoc path + SEP delta scoring).
-  Never route other communications to scoreWithGemini().
+  Never route other communications to scoreWithGemini(). Every Gemini call goes through _shared/ai.ts
+  (aiToolCall, or aiChatCompletions for OpenAI-style bodies): Google's Gemini API when GEMINI_API_KEY is set,
+  else Lovable's gateway (LOVABLE_API_KEY). Never call the gateway URL directly.
 - The Predictions page functions (monetary-intelligence, multi-horizon, pivot-probability, market-futures) are
   forecasting, not scoring, and call Gemini through _shared/ai.ts: Google's Gemini API when the secret
   GEMINI_API_KEY is set (AI Studio key, free tier; GEMINI_MODEL, default gemini-3-flash-preview), else the
@@ -81,3 +83,4 @@ deno run --allow-read supabase/functions/_shared/tests/fed_speeches_test.ts     
 deno run --allow-read supabase/functions/_shared/tests/bundesbank_test.ts       (14/14)
 deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      (12/12)
 deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     (13/13)
+deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)

@@ -13,6 +13,7 @@ import { partitionForScoring } from '../_shared/relevance-filter.ts';
 import { applySpeakerCalibration } from '../_shared/speaker-calibration.ts';
 import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-guidance.ts';
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
+import { aiChatCompletions } from '../_shared/ai.ts';
 import {
   statementDelta, fomcVote, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
   BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
@@ -133,17 +134,13 @@ async function aiCrossLangDedup(items: It[], apiKey: string): Promise<It[]> {
     if (!hasDe && !hasEn && !hasMixedLabels) continue;
     const numbered = grp.map((g, i) => `${i}: [${g.source}] ${htmlDecode(g.title)}`).join('\n');
     try {
-      const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const resp = await aiChatCompletions({
           model: 'google/gemini-2.5-flash-lite',
           messages: [{
             role: 'user',
             content: `These are central-bank publications from the same day. Identify groups where multiple entries are the SAME underlying speech/press-release/event (e.g. German and English versions, or duplicate feed labels). Reply ONLY with a JSON array of arrays of indices, e.g. [[0,3],[2,5]]. Omit singletons. Translated titles count as the same item.\n\n${numbered}`
           }],
-        }),
-      });
+        });
       if (!resp.ok) continue;
       const data = await resp.json();
       const raw = (data.choices?.[0]?.message?.content || '').replace(/```json|```/g, '').trim();
@@ -901,13 +898,7 @@ Content: ${truncated}`;
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await new Promise(r => setTimeout(r, 1500 * Math.pow(2, attempt - 1)));
     try {
-      const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+      const resp = await aiChatCompletions({
           model,
           // Deterministic decoding: the same document must always produce the
           // same score, otherwise the published number is not reproducible.
@@ -916,8 +907,7 @@ Content: ${truncated}`;
             { role: 'system', content: AI_SCORING_PROMPT },
             { role: 'user', content: userMsg },
           ],
-        }),
-      });
+        });
 
       if (!resp.ok) {
         console.error(`AI scoring failed (attempt ${attempt + 1}/${attempts}):`, resp.status, title.slice(0, 60));
@@ -1120,17 +1110,13 @@ async function extractSEPProjections(text: string, meetingDate: string, apiKey: 
   if (!apiKey) return null;
   try {
     const truncated = text.length > 8000 ? text.slice(0, 8000) : text;
-    const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const resp = await aiChatCompletions({
         model: 'google/gemini-2.5-flash',
         messages: [
           { role: 'system', content: SEP_EXTRACTION_PROMPT },
           { role: 'user', content: `Meeting date: ${meetingDate}\n\nSEP Document:\n${truncated}` },
         ],
-      }),
-    });
+      });
     if (!resp.ok) { console.error('SEP extraction AI failed:', resp.status); return null; }
     const data = await resp.json();
     let content = data.choices?.[0]?.message?.content || '';
@@ -1882,14 +1868,10 @@ The URLs typically follow patterns like:
 
 Respond with ONLY a JSON array of objects: [{"date": "YYYY-MM-DD", "url": "full_url"}]`;
 
-      const aiResp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${aiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const aiResp = await aiChatCompletions({
           model: 'google/gemini-2.5-flash',
           messages: [{ role: 'user', content: searchPrompt }],
-        }),
-      });
+        });
 
       if (aiResp.ok) {
         const aiData = await aiResp.json();
@@ -2026,14 +2008,10 @@ Respond with ONLY a JSON array (no markdown):
 Return empty array [] if no significant remarks found.`;
 
   try {
-    const resp = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${aiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const resp = await aiChatCompletions({
         model: 'google/gemini-2.5-flash',
         messages: [{ role: 'user', content: searchPrompt }],
-      }),
-    });
+      });
 
     if (!resp.ok) { console.error('Media interview search failed:', resp.status); return []; }
     const data = await resp.json();

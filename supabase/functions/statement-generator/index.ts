@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { aiChatCompletions } from "../_shared/ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -21,13 +22,7 @@ serve(async (req) => {
 
 Also predict the policy implications of such a statement.`;
 
-    const aiResp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${lovableKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const aiResp = await aiChatCompletions({
         model: "google/gemini-2.5-flash",
         messages: [
           { role: "system", content: "You are a central bank communications expert who writes realistic policy statements." },
@@ -69,8 +64,7 @@ Also predict the policy implications of such a statement.`;
           },
         }],
         tool_choice: { type: "function", function: { name: "generate_statement" } },
-      }),
-    });
+      });
 
     if (!aiResp.ok) {
       if (aiResp.status === 429) {

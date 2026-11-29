@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { aiChatCompletions } from "../_shared/ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -77,13 +78,7 @@ Find the 5 most similar historical events from the list below. For each analog, 
 Historical events:
 ${historicalSummary}`;
 
-    const aiResp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${lovableKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const aiResp = await aiChatCompletions({
         model: "google/gemini-2.5-flash",
         messages: [
           { role: "system", content: "You are a monetary policy historian with deep knowledge of central bank communication patterns." },
@@ -122,8 +117,7 @@ ${historicalSummary}`;
           },
         }],
         tool_choice: { type: "function", function: { name: "report_analogs" } },
-      }),
-    });
+      });
 
     if (!aiResp.ok) {
       if (aiResp.status === 429) {

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { aiChatCompletions } from "../_shared/ai.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -104,13 +105,7 @@ ${speakerSummaries}
 
 Identify the most significant contradictions (up to 5).`;
 
-    const aiResp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${lovableKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const aiResp = await aiChatCompletions({
         model: "google/gemini-2.5-flash",
         messages: [
           { role: "system", content: "You are a monetary policy contradiction analyst." },
@@ -149,8 +144,7 @@ Identify the most significant contradictions (up to 5).`;
           },
         }],
         tool_choice: { type: "function", function: { name: "report_contradictions" } },
-      }),
-    });
+      });
 
     if (!aiResp.ok) {
       const errText = await aiResp.text();

@@ -129,3 +129,47 @@ async function lovableGateway<T>(req: AIToolCall, key: string): Promise<AIResult
 export function unavailableBody(e: AIUnavailable): string {
   return JSON.stringify({ error: e.message, unavailable: true, ...(e.rateLimited ? { rate_limited: true } : {}) });
 }
+
+// ── OpenAI-style chat completions (drop-in for the functions written against Lovable's gateway) ──
+
+const GEMINI_OPENAI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+
+/**
+ * Body for Google's OpenAI-compatible endpoint: Gemini model ids without the "google/" prefix, and a
+ * forced single function (tool_choice { type: "function", ... }) expressed as "required".
+ */
+export function toGeminiOpenAiBody(body: Record<string, any>, model: string): Record<string, any> {
+  const out: Record<string, any> = { ...body, model };
+  if (out.tool_choice && typeof out.tool_choice === "object") out.tool_choice = "required";
+  return out;
+}
+
+/**
+ * POST an OpenAI-style chat-completions body (messages, tools, tool_choice, stream …) and return the raw
+ * Response, OpenAI-shaped in both cases: Google's Gemini API when GEMINI_API_KEY is set, else Lovable's
+ * gateway. Callers keep their existing status handling and parsing.
+ */
+export async function aiChatCompletions(body: Record<string, any>): Promise<Response> {
+  const geminiKey = Deno.env.get("GEMINI_API_KEY");
+  if (geminiKey) {
+    const send = (model: string) => fetch(GEMINI_OPENAI_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${geminiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify(toGeminiOpenAiBody(body, model)),
+    });
+    const model = Deno.env.get("GEMINI_MODEL") || DEFAULT_GEMINI_MODEL;
+    const resp = await send(model);
+    if (resp.status === 404 && model !== FALLBACK_GEMINI_MODEL) {
+      console.log("Gemini model not found:", model);
+      return await send(FALLBACK_GEMINI_MODEL);
+    }
+    return resp;
+  }
+  const lovableKey = Deno.env.get("LOVABLE_API_KEY");
+  if (!lovableKey) return new Response(JSON.stringify({ error: "No AI key configured (set GEMINI_API_KEY)" }), { status: 401 });
+  return await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${lovableKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
