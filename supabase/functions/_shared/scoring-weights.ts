@@ -15,10 +15,13 @@ export interface WeightableItem {
   stat_weight?: number;
 }
 
-// Verified policy meeting calendar (decision dates) — mirrors src/data/meeting-schedule.ts
+// Verified policy meeting calendar (decision dates) — mirrors src/data/meeting-schedule.ts.
+// (Name kept for its callers; it covers 2025-12 through 2027.)
 export const MEETINGS_2026: Record<string, string[]> = {
-  FED: ['2025-12-10', '2026-01-28', '2026-03-18', '2026-04-29', '2026-06-17', '2026-07-29', '2026-09-16', '2026-10-28', '2026-12-09'],
-  ECB: ['2025-12-18', '2026-02-05', '2026-03-19', '2026-04-30', '2026-06-11', '2026-07-23', '2026-09-10', '2026-10-29', '2026-12-17'],
+  FED: ['2025-12-10', '2026-01-28', '2026-03-18', '2026-04-29', '2026-06-17', '2026-07-29', '2026-09-16', '2026-10-28', '2026-12-09',
+        '2027-01-27', '2027-03-17', '2027-04-28', '2027-06-09', '2027-07-28', '2027-09-15', '2027-10-27', '2027-11-17'],
+  ECB: ['2025-12-18', '2026-02-05', '2026-03-19', '2026-04-30', '2026-06-11', '2026-07-23', '2026-09-10', '2026-10-29', '2026-12-17',
+        '2027-02-04', '2027-03-18', '2027-04-29', '2027-06-10', '2027-07-22', '2027-09-09', '2027-10-28', '2027-12-16'],
 };
 
 /**
@@ -32,7 +35,7 @@ export const POLICY_ACTIONS: Record<string, { date: string; bps: number }[]> = {
     { date: '2025-12-10', bps: -25 }, { date: '2026-01-28', bps: 0 },
     { date: '2026-03-18', bps: 0 }, { date: '2026-04-29', bps: 0 },
     { date: '2026-06-17', bps: 0 }, { date: '2026-07-29', bps: 0 },
-    { date: '2026-09-16', bps: 25 },
+    { date: '2026-09-16', bps: 25 }, { date: '2026-10-28', bps: 0 },
   ],
   ECB: [
     { date: '2025-03-06', bps: -25 }, { date: '2025-04-17', bps: -25 },
@@ -41,7 +44,7 @@ export const POLICY_ACTIONS: Record<string, { date: string; bps: number }[]> = {
     { date: '2025-12-18', bps: 0 }, { date: '2026-02-05', bps: 0 },
     { date: '2026-03-19', bps: 0 }, { date: '2026-04-30', bps: 0 },
     { date: '2026-06-11', bps: 25 }, { date: '2026-07-23', bps: 0 },
-    { date: '2026-09-10', bps: 25 },
+    { date: '2026-09-10', bps: 25 }, { date: '2026-10-29', bps: 0 },
   ],
 };
 

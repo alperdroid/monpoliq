@@ -9,8 +9,11 @@ import { TrendingUp, Activity } from 'lucide-react';
 
 interface OISPoint {
   horizon: string;
-  ois_rate: number;
-  model_rate: number;
+  /** Published market yield at this maturity (FRED / ECB Data Portal). */
+  ois_rate: number | null;
+  /** Model's next-meeting expectation as an average rate over the horizon; null without a prediction. */
+  model_rate: number | null;
+  gap_bp?: number | null;
 }
 
 interface OISData {
@@ -19,6 +22,8 @@ interface OISData {
   market_date: string;
   notes: string;
   generated_at: string;
+  sources?: Record<string, string[]>;
+  model_basis?: string;
   error?: string;
 }
 
@@ -31,7 +36,7 @@ async function fetchOISCurve(): Promise<OISData> {
 function CurveChart({ data, bank }: { data: OISPoint[]; bank: string }) {
   const chartData = data.map(d => ({
     ...d,
-    gap: Math.round((d.ois_rate - d.model_rate) * 100) / 100,
+    gap: d.ois_rate != null && d.model_rate != null ? Math.round((d.ois_rate - d.model_rate) * 100) / 100 : null,
   }));
 
   return (
@@ -50,7 +55,7 @@ function CurveChart({ data, bank }: { data: OISPoint[]; bank: string }) {
             }}
             formatter={(value: number, name: string) => [
               `${value.toFixed(2)}%`,
-              name === 'ois_rate' ? 'Market OIS' : name === 'model_rate' ? 'Model Fundamental' : 'Gap',
+              name === 'ois_rate' ? 'Market curve' : name === 'model_rate' ? 'Model Fundamental' : 'Gap',
             ]}
           />
           <Area
@@ -82,9 +87,9 @@ function CurveChart({ data, bank }: { data: OISPoint[]; bank: string }) {
             <p className="text-[9px] text-muted-foreground">{d.horizon}</p>
             <p className={cn(
               'text-[10px] font-mono font-bold',
-              d.gap > 0.05 ? 'text-signal-hawkish' : d.gap < -0.05 ? 'text-signal-dovish' : 'text-signal-neutral',
+              d.gap == null ? 'text-muted-foreground' : d.gap > 0.05 ? 'text-signal-hawkish' : d.gap < -0.05 ? 'text-signal-dovish' : 'text-signal-neutral',
             )}>
-              {d.gap > 0 ? '+' : ''}{d.gap.toFixed(2)}
+              {d.gap == null ? '—' : `${d.gap > 0 ? '+' : ''}${d.gap.toFixed(2)}`}
             </p>
           </div>
         ))}
@@ -108,7 +113,7 @@ export function OISOverlayChart() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Activity className="w-4 h-4 text-prediction" />
-          <h3 className="text-sm font-semibold">OIS Market Pricing vs Model</h3>
+          <h3 className="text-sm font-semibold">Market Curve vs Model</h3>
         </div>
         <Tabs value={bankView} onValueChange={v => setBankView(v as 'FED' | 'ECB')}>
           <TabsList className="h-7">
@@ -119,7 +124,7 @@ export function OISOverlayChart() {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Real OIS swap-implied forward rates vs fundamental model predictions. Gap = tradeable signal.
+        Published yields (overnight rate, bills / AAA government curve) vs the rate path implied by the model's next-meeting probabilities.
       </p>
 
       {isLoading ? (
@@ -134,11 +139,11 @@ export function OISOverlayChart() {
           <div className="flex items-center gap-6 justify-center text-[10px]">
             <div className="flex items-center gap-1.5">
               <div className="w-4 h-0.5 bg-primary rounded" />
-              <span className="text-muted-foreground">Market OIS</span>
+              <span className="text-muted-foreground">Market curve</span>
             </div>
             <div className="flex items-center gap-1.5">
               <div className="w-4 h-0.5 rounded" style={{ borderTop: '2px dashed hsl(var(--chart-4))' }} />
-              <span className="text-muted-foreground">Model Fundamental</span>
+              <span className="text-muted-foreground">Model path</span>
             </div>
           </div>
 
@@ -146,6 +151,13 @@ export function OISOverlayChart() {
           {data.notes && (
             <div className="rounded-md bg-surface p-3">
               <p className="text-xs text-muted-foreground leading-relaxed">{data.notes}</p>
+            </div>
+          )}
+
+          {data.sources?.[bankView] && (
+            <div className="text-[9px] text-muted-foreground space-y-0.5">
+              {data.sources[bankView].map(s => <div key={s}>{s}</div>)}
+              {data.model_basis && <div>Model: {data.model_basis}</div>}
             </div>
           )}
 

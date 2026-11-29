@@ -31,6 +31,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   Lovable gateway (LOVABLE_API_KEY). market-futures takes market-implied probabilities only from published
   pricing found through Google Search grounding (sources in web_sources); without a grounded search they stay
   null, never estimated. Cached 4h in analysis_cache.
+- Market rates come from _shared/market-data.ts only: FRED (DFF, DFEDTARU, DTB3, DTB6, DGS1, DGS2; API key, else the
+  public fredgraph CSV) and the ECB Data Portal (€STR, DFR, AAA spot curve). ois-curve is built from it with no AI
+  (market curve vs the model's next-meeting path). Never ask a model for rates or prices.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
@@ -70,3 +73,4 @@ deno run --allow-read supabase/functions/_shared/tests/remark_sources_test.ts   
 deno run --allow-read supabase/functions/_shared/tests/source_probe_test.ts     (9/9)
 deno run --allow-read supabase/functions/_shared/tests/fed_speeches_test.ts     (32/32)
 deno run --allow-read supabase/functions/_shared/tests/bundesbank_test.ts       (14/14)
+deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      (12/12)
