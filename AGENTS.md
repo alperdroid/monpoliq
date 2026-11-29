@@ -4,3 +4,4 @@
 - Keep meeting-statement taxonomy in analysis_cache, separate from policy_dimensions scoring metadata; this prevents taxonomy writes and scoring refreshes from overwriting each other.
 - Share taxonomy statement selection and validation between the page and edge function; this keeps document eligibility and completion counts consistent.
 - Share monthly index calculation between charts and CSV exports, but export all loaded history independently of the chart window; this prevents display limits from truncating downloads.
+- Check document-signal recompute availability through a read-only server capability request, retain the server write guard, and handle denied refreshes without clearing cached signals; this prevents unauthorized UI actions from disrupting Edge Signals.

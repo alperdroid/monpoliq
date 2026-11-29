@@ -3155,6 +3155,13 @@ Deno.serve(async (req) => {
     }
 
 
+    // Read-only capability check for the document-signal control. No cache writes or scoring.
+    if (body.mode === 'text-signals-access') {
+      return new Response(JSON.stringify({ can_recompute: await isAdminRequest(req, sbUrl) }), {
+        headers: { ...CH, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      });
+    }
+
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
     if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history'].includes(body.mode)) {
