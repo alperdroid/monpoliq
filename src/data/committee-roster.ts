@@ -3,12 +3,12 @@
 // Governing Council (Executive Board + euro-area NCB governors). One roster for the Committee
 // and Speakers pages and the speaker analytics.
 //
-// VERIFIED AS OF 2026-09-30. Update it when a member changes (and FED_SPEECH_SOURCES /
+// VERIFIED AS OF 2026-11-29. Update it when a member changes (and FED_SPEECH_SOURCES /
 // BUNDESBANK_PRESIDENT on the backend). Departed members stay listed with `until` so their past
 // communications are still attributed; they are not shown as current members.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const ROSTER_VERIFIED = '2026-09-30';
+export const ROSTER_VERIFIED = '2026-11-29';
 
 export type Body = 'fed-board' | 'fed-bank' | 'ecb-board' | 'ecb-ncb';
 
@@ -63,12 +63,13 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
 
   // ── ECB Executive Board ──
   { name: 'Christine Lagarde', patterns: ['lagarde'], bank: 'ECB', body: 'ecb-board', role: 'President', institution: 'European Central Bank', since: '2019-11-01', termEnd: '2027-10-31',
-    note: 'Has not ruled out leaving a few months before her term ends' },
+    until: '2027-02-07',
+    note: 'Leaving on 7 Feb 2027 (announced 29 Oct 2026); EU leaders back Pablo Hernández de Cos to succeed her, appointment pending' },
   { name: 'Boris Vujčić', patterns: ['vujčić', 'vujcic'], bank: 'ECB', body: 'ecb-board', role: 'Vice-President', institution: 'European Central Bank', since: '2026-06-01', termEnd: '2034-05-31',
     note: 'Governor of the Croatian National Bank until May 2026' },
   { name: 'Philip Lane', patterns: ['lane'], bank: 'ECB', body: 'ecb-board', role: 'Chief Economist', institution: 'European Central Bank', since: '2019-06-01', termEnd: '2027-05-31' },
   { name: 'Isabel Schnabel', patterns: ['schnabel'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2020-01-01', termEnd: '2027-12-31',
-    note: 'Leaving on 3 Jan 2027 for a senior IMF role (announced 24 Sep 2026)' },
+    until: '2027-01-03', note: 'Leaving on 3 Jan 2027 for a senior IMF role (announced 24 Sep 2026)' },
   { name: 'Piero Cipollone', patterns: ['cipollone'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2023-11-01', termEnd: '2031-10-31' },
   { name: 'Frank Elderson', patterns: ['elderson'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2020-12-15', termEnd: '2026-12-14' },
   { name: 'Luis de Guindos', patterns: ['guindos'], bank: 'ECB', body: 'ecb-board', role: 'Vice-President', institution: 'European Central Bank', until: '2026-06-01' },
@@ -112,8 +113,9 @@ export function isCurrent(m: RosterMember, date = new Date().toISOString().slice
   return !m.until || date < m.until;
 }
 
-export const currentMembers = (bank?: 'FED' | 'ECB') =>
-  COMMITTEE_ROSTER.filter(m => isCurrent(m) && (!bank || m.bank === bank));
+/** Members on the committee on `date` (default today): joined by then and not yet left. */
+export const currentMembers = (bank?: 'FED' | 'ECB', date = new Date().toISOString().slice(0, 10)) =>
+  COMMITTEE_ROSTER.filter(m => isCurrent(m, date) && (!m.since || m.since <= date) && (!bank || m.bank === bank));
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

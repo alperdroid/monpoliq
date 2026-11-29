@@ -24,6 +24,7 @@ import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import NotFound from "./pages/NotFound";
 import AdminScoring from "./pages/AdminScoring";
+import EdgeSignals from "./pages/EdgeSignals";
 
 const queryClient = new QueryClient();
 
@@ -48,6 +49,7 @@ const App = () => (
                   <Route path="/stats" element={<StatisticalData />} />
                   <Route path="/comms" element={<Communications />} />
                   <Route path="/predictions" element={<Predictions />} />
+                  <Route path="/edge" element={<EdgeSignals />} />
                   <Route path="/empirical" element={<EmpiricalPolicy />} />
                   <Route path="/committee" element={<Committee />} />
                   <Route path="/topics" element={<TopicHeatmaps />} />

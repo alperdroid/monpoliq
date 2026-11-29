@@ -1,0 +1,42 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { fetchCurve, CURVE_SERIES } from "../_shared/market-data.ts";
+
+// Daily published yields (FRED, ECB Data Portal) for change-based signals such as the
+// tone–pricing gap. Read-only; cached a few hours in analysis_cache.
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+const CACHE_HOURS = 3;
+const DAYS = 800;   // about two years, so signals can be checked over several meeting cycles
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  try {
+    const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const now = new Date();
+    const cacheKey = `${now.toISOString().slice(0, 10)}-${Math.floor(now.getUTCHours() / CACHE_HOURS)}`;
+    const { data: hit } = await sb.from("analysis_cache").select("result")
+      .eq("analysis_type", "market-history").eq("bank", "ALL").eq("data_hash", cacheKey).maybeSingle();
+    if (hit?.result) return new Response(JSON.stringify(hit.result), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+    const start = new Date(now.getTime() - DAYS * 86400000).toISOString().slice(0, 10);
+    const fredKey = Deno.env.get("FRED_API_KEY") || undefined;
+    const [fed, ecb] = await Promise.all([fetchCurve("FED", start, fredKey), fetchCurve("ECB", start, fredKey)]);
+    const result = {
+      fed: fed.history,
+      ecb: ecb.history,
+      sources: { FED: CURVE_SERIES.FED.map(s => `${s.tenor}: ${s.label}`), ECB: CURVE_SERIES.ECB.map(s => `${s.tenor}: ${s.label}`) },
+      generated_at: now.toISOString(),
+    };
+    await sb.from("analysis_cache").upsert({ analysis_type: "market-history", bank: "ALL", data_hash: cacheKey, result },
+      { onConflict: "analysis_type,bank,data_hash" });
+    return new Response(JSON.stringify(result), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  } catch (e) {
+    console.error("market-history error:", e);
+    return new Response(JSON.stringify({ error: (e as Error).message }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+  }
+});

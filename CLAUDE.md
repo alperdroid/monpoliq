@@ -34,6 +34,12 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Market rates come from _shared/market-data.ts only: FRED (DFF, DFEDTARU, DTB3, DTB6, DGS1, DGS2; API key, else the
   public fredgraph CSV) and the ECB Data Portal (€STR, DFR, AAA spot curve). ois-curve is built from it with no AI
   (market curve vs the model's next-meeting path). Never ask a model for rates or prices.
+- Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): tone–pricing gap (index vs 2Y yield
+  from market-history), swing-voter map, last word before the blackout, reaction elasticity, Fed→ECB lead-lag, all
+  computed from frozen scores, the roster and the calendar. Document signals (statement changes and FOMC dissents,
+  press-conference prepared vs Q&A, minutes/accounts vs presser, Beige Book districts) come from sentiment-analysis
+  mode 'text-signals' (admin; _shared/text-signals.ts) and are stored in analysis_cache 'text-signals'/'latest'.
+- Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
@@ -74,3 +80,4 @@ deno run --allow-read supabase/functions/_shared/tests/source_probe_test.ts     
 deno run --allow-read supabase/functions/_shared/tests/fed_speeches_test.ts     (32/32)
 deno run --allow-read supabase/functions/_shared/tests/bundesbank_test.ts       (14/14)
 deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      (12/12)
+deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     (13/13)

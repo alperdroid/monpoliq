@@ -42,7 +42,7 @@ function RecordRow({ r }: { r: MeetingRecord }) {
   const f = r.final!;
   return (
     <div className="grid grid-cols-12 gap-2 py-1.5 border-b border-border/50 text-[11px] items-center">
-      <div className="col-span-2 font-mono">{r.date}</div>
+      <div className="col-span-2 font-mono">{r.date} <span className="text-[9px] text-muted-foreground">{r.bank === 'FED' ? 'Fed' : 'ECB'}</span></div>
       <div className="col-span-2 capitalize">{r.outcome}{r.bps ? ` ${r.bps > 0 ? '+' : ''}${r.bps}bp` : ''}</div>
       <div className="col-span-3 font-mono text-muted-foreground">
         {pct(f.probs.hike)} / {pct(f.probs.hold)} / {pct(f.probs.cut)}

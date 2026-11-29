@@ -13,6 +13,10 @@ import { partitionForScoring } from '../_shared/relevance-filter.ts';
 import { applySpeakerCalibration } from '../_shared/speaker-calibration.ts';
 import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-guidance.ts';
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
+import {
+  statementDelta, fomcVote, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
+  BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
+} from '../_shared/text-signals.ts';
 import { BIS_FEED, parseBisRss, classifyMember, monpoliqTitle } from '../_shared/member-sources.ts';
 import {
   FED_SPEECH_SOURCES, FED_SITE_SOURCE, feedItems, listingLinks, pageDate, presidentByline, pageTitle, speechTitle,
@@ -2271,6 +2275,99 @@ function ag(sub: It[], bank?: string) {
 }
 
 
+// ── Text signals (Edge Signals page): statement changes, press conference prepared vs Q&A,
+// minutes/accounts vs press conference, Beige Book districts. Read-only on sentiment_items and
+// the Fed's Beige Book pages; scored with the frozen scorer; stored in analysis_cache 'text-signals'.
+async function computeTextSignals(sbUrl: string, sbKey: string): Promise<Record<string, unknown>> {
+  const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
+  type Doc = { bank: string; source: string; title: string; item_date: string; url: string; net_score: number };
+  const q = async (filter: string): Promise<Doc[]> => {
+    const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=bank,source,title,item_date,url,net_score&is_statistical=eq.false&${filter}&order=item_date.asc&limit=500`, { headers: hd });
+    return r.ok ? await r.json() : [];
+  };
+  const list = (xs: string[]) => encodeURIComponent(`(${xs.map(x => `"${x}"`).join(',')})`);
+  const [bySource, byTitle] = await Promise.all([
+    q(`source=in.${list(['FOMC Statement', 'FOMC Press Conf', 'FOMC Minutes', 'ECB Press Conf', 'ECB Monetary Policy Accounts'])}`),
+    q(`title=in.${list(['Federal Reserve issues FOMC statement', 'Monetary policy decisions'])}`),
+  ]);
+  const docs = [...bySource, ...byTitle].filter(d => d.url);
+  const lastN = <T,>(xs: T[], n: number) => xs.slice(Math.max(0, xs.length - n));
+  const onePerDate = (xs: Doc[]) => [...new Map(xs.map(d => [d.item_date, d])).values()].sort((a, b) => a.item_date.localeCompare(b.item_date));
+
+  // 4. Marginal statement tone (and FOMC vote / dissents)
+  const statements: Record<string, unknown>[] = [];
+  for (const bank of ['FED', 'ECB']) {
+    const st = onePerDate(docs.filter(d => d.bank === bank && (bank === 'FED'
+      ? d.source === 'FOMC Statement' || /issues FOMC statement/i.test(d.title)
+      : d.title === 'Monetary policy decisions')));
+    const recent = lastN(st, 9);
+    const texts = await Promise.all(recent.map(d => fetchPageText(d.url)));
+    for (let i = 1; i < recent.length; i++) {
+      if (!texts[i] || !texts[i - 1]) continue;
+      const delta = statementDelta(texts[i - 1], texts[i]);
+      statements.push({
+        bank, meeting: recent[i].item_date, previous: recent[i - 1].item_date, url: recent[i].url,
+        level: recent[i].net_score, marginal: delta.marginal, added: delta.added.slice(0, 8), removed: delta.removed.slice(0, 8),
+        added_score: delta.addedScore.score, removed_score: delta.removedScore.score, unchanged_share: delta.unchangedShare,
+        vote: bank === 'FED' ? fomcVote(texts[i]) : null,
+      });
+    }
+  }
+
+  // 5. Press conference: prepared remarks vs answers
+  const pressers: Record<string, unknown>[] = [];
+  for (const bank of ['FED', 'ECB']) {
+    const pc = lastN(onePerDate(docs.filter(d => d.source === (bank === 'FED' ? 'FOMC Press Conf' : 'ECB Press Conf'))), 8);
+    for (const d of pc) {
+      let split;
+      if (bank === 'FED') split = splitFedPresser(await fetchPageText(d.url));
+      else { const r = await sf(d.url); split = splitEcbPresser(r && r.ok ? await r.text() : ''); }
+      const s = scorePresser(split);
+      pressers.push({ bank, meeting: d.item_date, url: d.url, prepared: s.prepared.score, answers: s.answers.score,
+        gap: s.gap, questions: s.questions, n_prepared: s.prepared.n, n_answers: s.answers.n });
+    }
+  }
+
+  // Minutes (Fed) / accounts (ECB) vs the press conference of the same meeting, from stored scores
+  const minutesVsPresser: Record<string, unknown>[] = [];
+  const fedPc = docs.filter(d => d.source === 'FOMC Press Conf'), fedMin = docs.filter(d => d.source === 'FOMC Minutes');
+  for (const m of fedMin) {
+    const p = fedPc.find(x => x.item_date === m.item_date);
+    if (p) minutesVsPresser.push({ bank: 'FED', meeting: m.item_date, minutes: m.net_score, presser: p.net_score, gap: Math.round((m.net_score - p.net_score) * 1000) / 1000 });
+  }
+  const ecbPc = onePerDate(docs.filter(d => d.source === 'ECB Press Conf')), ecbAcc = docs.filter(d => d.source === 'ECB Monetary Policy Accounts');
+  for (const a of ecbAcc) {
+    const p = [...ecbPc].reverse().find(x => x.item_date < a.item_date);   // the account covers the previous meeting
+    if (p) minutesVsPresser.push({ bank: 'ECB', meeting: p.item_date, published: a.item_date, minutes: a.net_score, presser: p.net_score, gap: Math.round((a.net_score - p.net_score) * 1000) / 1000 });
+  }
+  minutesVsPresser.sort((a, b) => String(b.meeting).localeCompare(String(a.meeting)));
+
+  // 7. Beige Book by district: the latest two editions
+  const editions: string[] = [];
+  for (let k = 0; k < 8 && editions.length < 2; k++) {
+    const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - k);
+    const ym = d.toISOString().slice(0, 7).replace('-', '');
+    const r = await sf(beigeBookUrl(ym), 10000);
+    if (r && r.ok && /Beige Book/i.test(await r.text())) editions.push(ym);
+  }
+  const beigeBook: Record<string, unknown>[] = [];
+  for (const ym of editions) {
+    const districts = await Promise.all(BEIGE_BOOK_DISTRICTS.map(async dist => {
+      const r = await sf(beigeBookUrl(ym, dist.slug), 15000);
+      const s = scoreChunk(r && r.ok ? beigeBookText(await r.text()) : '');
+      return { district: dist.bank, score: s.score, n: s.n, url: beigeBookUrl(ym, dist.slug) };
+    }));
+    beigeBook.push({ edition: `${ym.slice(0, 4)}-${ym.slice(4)}`, url: beigeBookUrl(ym), districts });
+  }
+
+  const result = { statements, pressers, minutes_vs_presser: minutesVsPresser.slice(0, 16), beige_book: beigeBook, generated_at: new Date().toISOString() };
+  await fetch(`${sbUrl}/rest/v1/analysis_cache?on_conflict=analysis_type,bank,data_hash`, {
+    method: 'POST', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ analysis_type: 'text-signals', bank: 'ALL', data_hash: 'latest', result }),
+  });
+  return { statements: statements.length, pressers: pressers.length, minutes_vs_presser: minutesVsPresser.length, beige_book_editions: editions };
+}
+
 // ── Frozen-scorer backfill ──
 // Re-reads stored communications and scores them with the frozen scorer, with no
 // Gemini calls. apply=false (default) only writes the result into
@@ -2807,12 +2904,19 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
         });
       }
+    }
+    // Edge Signals text signals (statements, press conferences, minutes, Beige Book): computed and stored.
+    //   { "mode": "text-signals" }
+    if (body.mode === 'text-signals') {
+      return new Response(JSON.stringify({ mode: 'text-signals', run_id: run.run_id, result: await computeTextSignals(sbUrl, sbKey) }), {
+        headers: { ...CH, 'Content-Type': 'application/json' },
+      });
     }
     if (body.mode === 'scoring-status') {
       return new Response(JSON.stringify({
