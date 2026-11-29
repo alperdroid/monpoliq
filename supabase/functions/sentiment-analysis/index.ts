@@ -10,7 +10,7 @@
 import { weightedAggregate, blendedAggregate, documentTier } from '../_shared/scoring-weights.ts';
 import { applyTrendSurprise, type SeriesPoint } from '../_shared/consensus-surprise.ts';
 import { partitionForScoring } from '../_shared/relevance-filter.ts';
-import { applySpeakerCalibration } from '../_shared/speaker-calibration.ts';
+import { applySpeakerCalibration, calibrateItem, baselinesFrom, rawScoreOf } from '../_shared/speaker-calibration.ts';
 import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-guidance.ts';
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
 import { aiChatCompletions } from '../_shared/ai.ts';
@@ -2362,6 +2362,53 @@ async function computeTextSignals(sbUrl: string, sbKey: string): Promise<Record<
   return { statements: statements.length, pressers: pressers.length, minutes_vs_presser: minutesVsPresser.length, beige_book_editions: editions };
 }
 
+// ── Speaker calibration of the stored history ──
+// New items are calibrated against each speaker's baseline when they are scored; items rescored by the
+// frozen backfill hold raw scores. This recalibrates every stored communication from its UNCALIBRATED
+// score against baselines built from uncalibrated scores, as new items are. Dry run unless apply; paged.
+const CALIBRATION_FIELDS = ['speaker', 'speaker_baseline', 'speaker_sd', 'speaker_n', 'raw_score', 'deviation', 'calibrated_score'];
+
+async function recalibrateHistory(bank: string, sbUrl: string, sbKey: string, apply: boolean, offset = 0, limit = 200): Promise<Record<string, unknown>> {
+  const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
+  type Row = { id: string; bank: string; source: string; title: string; item_date: string; net_score: number; label: string; reasons: string[] | null; policy_dimensions: Record<string, any> | null };
+  const rows: Row[] = [];
+  for (let from = 0; from < 10000; from += 1000) {
+    const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=id,bank,source,title,item_date,net_score,label,reasons,policy_dimensions&bank=eq.${bank}&is_statistical=eq.false&order=item_date.asc&offset=${from}&limit=1000`, { headers: hd });
+    if (!r.ok) break;
+    const page: Row[] = await r.json();
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  const raw = (r: Row) => rawScoreOf(Number(r.net_score) || 0, r.policy_dimensions);
+  const baselines = baselinesFrom(rows.map(r => ({ title: r.title, raw: raw(r), relevance: r.policy_dimensions?.relevance ?? null })));
+  const changes: { id: string; date: string; title: string; from: number; to: number; body: Record<string, unknown> }[] = [];
+  for (const r of rows) {
+    if (r.policy_dimensions?.relevance === 'operational' || Math.abs(Number(r.net_score)) < 0.001) continue;
+    const pd: Record<string, any> = { ...(r.policy_dimensions || {}) };
+    for (const k of CALIBRATION_FIELDS) delete pd[k];
+    const it = calibrateItem({ bank: r.bank, source: r.source, item_date: r.item_date, title: r.title, is_statistical: false,
+      net_score: raw(r), label: r.label, reasons: (r.reasons || []).filter(x => !x.startsWith('layer3:')), policy_dimensions: pd }, baselines);
+    if (Math.abs(it.net_score - Number(r.net_score)) < 0.001) continue;
+    changes.push({ id: r.id, date: r.item_date, title: r.title, from: Number(r.net_score), to: it.net_score,
+      body: { net_score: it.net_score, label: it.label, reasons: it.reasons, policy_dimensions: it.policy_dimensions,
+        hawk_pts: it.net_score > 0 ? Math.round(it.net_score * 10) : 0, dove_pts: it.net_score < 0 ? Math.round(-it.net_score * 10) : 0 } });
+  }
+  const page = changes.slice(offset, offset + limit);
+  let written = 0;
+  if (apply) for (const c of page) {
+    const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${c.id}`, {
+      method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }, body: JSON.stringify(c.body),
+    });
+    if (p.ok) written++;
+  }
+  const meanAbs = changes.length ? Math.round(changes.reduce((s, c) => s + Math.abs(c.to - c.from), 0) / changes.length * 1000) / 1000 : 0;
+  return {
+    bank, apply, communications: rows.length, speakers_with_baseline: baselines.size, to_change: changes.length,
+    mean_abs_change: meanAbs, written, next_offset: offset + limit < changes.length ? offset + limit : null,
+    sample: page.slice(0, 15).map(c => ({ date: c.date, title: c.title.slice(0, 80), from: c.from, to: c.to })),
+  };
+}
+
 // ── FOMC dissent history from the statements themselves ──
 // Every FOMC statement since 2015 lists who voted against and what they preferred. The dissent_history
 // table had been entered by hand and was about half wrong; this rebuilds the FED rows from the
@@ -2952,7 +2999,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -2961,6 +3008,15 @@ Deno.serve(async (req) => {
     }
     // Edge Signals text signals (statements, press conferences, minutes, Beige Book): computed and stored.
     //   { "mode": "text-signals" }
+    //   { "mode": "recalibrate-history", "bank": "fed", "apply": false, "offset": 0 }   (paged; dry run by default)
+    if (body.mode === 'recalibrate-history') {
+      const banks = bank === 'both' ? ['FED', 'ECB'] : [bank];
+      const out: Record<string, unknown> = {};
+      for (const b of banks) out[b] = await recalibrateHistory(b, sbUrl, sbKey, body.apply === true, body.offset || 0, Math.min(body.limit || 200, 400));
+      return new Response(JSON.stringify({ mode: 'recalibrate-history', run_id: run.run_id, result: out }), {
+        headers: { ...CH, 'Content-Type': 'application/json' },
+      });
+    }
     //   { "mode": "rebuild-dissents", "apply": false }   (FOMC dissents from the statements; dry run by default)
     if (body.mode === 'rebuild-dissents') {
       return new Response(JSON.stringify({ mode: 'rebuild-dissents', run_id: run.run_id, ...(await rebuildDissents(sbUrl, sbKey, body.apply === true)) }), {

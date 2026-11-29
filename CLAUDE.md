@@ -41,6 +41,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   computed from frozen scores, the roster and the calendar. Document signals (statement changes and FOMC dissents,
   press-conference prepared vs Q&A, minutes/accounts vs presser, Beige Book districts) come from sentiment-analysis
   mode 'text-signals' (admin; _shared/text-signals.ts) and are stored in analysis_cache 'text-signals'/'latest'.
+- Speaker calibration uses baselines of UNCALIBRATED scores (rawScoreOf: raw_score when calibrated). The stored
+  history is brought in line by sentiment-analysis mode 'recalibrate-history' (admin; dry run unless apply; paged).
 - dissent_history (FED) is rebuilt from the FOMC statements by sentiment-analysis mode 'rebuild-dissents' (admin; dry run
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
 - Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
@@ -92,3 +94,4 @@ deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      
 deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     (16/16)
 deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (7/7)
+deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (6/6)

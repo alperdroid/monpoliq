@@ -102,6 +102,29 @@ export default function AdminScoring() {
   const [bbConfirm, setBbConfirm] = useState(false);
   const [bbBusy, setBbBusy] = useState(false);
   const [bbErr, setBbErr] = useState<string | null>(null);
+  // Speaker calibration of the stored history
+  const [rcApply, setRcApply] = useState(false);
+  const [rcConfirm, setRcConfirm] = useState(false);
+  const [rcBusy, setRcBusy] = useState(false);
+  const [rcLog, setRcLog] = useState<Record<string, unknown>[]>([]);
+  const [rcErr, setRcErr] = useState<string | null>(null);
+  const runRecalibrate = async () => {
+    setRcConfirm(false); setRcBusy(true); setRcErr(null); setRcLog([]);
+    try {
+      for (const bank of ['fed', 'ecb']) {
+        let offset: number | null = 0;
+        while (offset != null) {
+          const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'recalibrate-history', bank, apply: rcApply, offset, limit: 200 } });
+          if (error || data?.error) throw new Error(String(data?.error || error?.message));
+          const res = data?.result?.[bank.toUpperCase()] ?? {};
+          setRcLog(l => [...l, res]);
+          // a dry run reports everything in its first page; apply walks the pages
+          offset = rcApply ? (res.next_offset ?? null) : null;
+        }
+      }
+    } catch (e) { setRcErr(String((e as Error).message || e)); }
+    setRcBusy(false);
+  };
   // FOMC dissent history rebuilt from the statements
   const [dsApply, setDsApply] = useState(false);
   const [dsConfirm, setDsConfirm] = useState(false);
@@ -380,6 +403,36 @@ export default function AdminScoring() {
         {bbErr && <p className="text-xs text-destructive">{bbErr}</p>}
       </section>
 
+      {/* Speaker calibration of the stored history */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">Speaker calibration: apply to the history</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          New items are calibrated against each speaker&rsquo;s usual tone when scored; items rescored by the frozen backfill
+          hold raw scores. This recalibrates every stored communication from its uncalibrated score, against baselines built
+          from uncalibrated scores, as new items now are. Unchecked: report only. Checked: writes the new scores.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={rcApply} disabled={rcBusy} onCheckedChange={v => setRcApply(v === true)} />
+            Apply (write the recalibrated scores)
+          </label>
+          <Button size="sm" disabled={rcBusy} onClick={() => (rcApply ? setRcConfirm(true) : runRecalibrate())}>
+            {rcBusy ? 'Running…' : 'Run'}
+          </Button>
+        </div>
+        {rcLog.length > 0 && (
+          <div className="space-y-1 text-xs font-mono">
+            {rcLog.map((r, i) => (
+              <p key={i}>{String(r.bank)}: {String(r.communications)} communications · {String(r.speakers_with_baseline)} speakers with a baseline ·
+                {' '}{String(r.to_change)} to change (mean |Δ| {String(r.mean_abs_change)}){r.apply ? ` · written ${String(r.written)}` : ''}</p>
+            ))}
+            <textarea readOnly className="w-full h-28 text-[11px] font-mono rounded border border-border bg-background p-2"
+              value={JSON.stringify(rcLog, null, 1)} onFocus={e => e.currentTarget.select()} />
+          </div>
+        )}
+        {rcErr && <p className="text-xs text-destructive">{rcErr}</p>}
+      </section>
+
       {/* FOMC dissent history from the statements */}
       <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold">FOMC dissent history: rebuild from the statements</h2>
@@ -620,6 +673,22 @@ export default function AdminScoring() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={runBackfill}>{apply ? 'Overwrite' : 'Run'}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={rcConfirm} onOpenChange={setRcConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Write recalibrated scores to the history?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Stored communication scores change (each keeps its uncalibrated score in raw_score, so this can be undone by
+              running the frozen backfill with Apply). The Dashboard index moves accordingly.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={runRecalibrate}>Write</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

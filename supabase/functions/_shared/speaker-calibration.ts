@@ -51,45 +51,62 @@ export interface SpeakerBaseline {
   n: number;
 }
 
-/** Build per-speaker baselines from the bank's scored communication history. */
+/** A stored communication for baselines: its title, its uncalibrated score and its Layer-1 relevance. */
+export interface BaselineRow { title: string; raw: number; relevance?: string | null }
+
+/** The uncalibrated score of a stored row: raw_score when the row was calibrated, else net_score. */
+export function rawScoreOf(netScore: number, pd: { raw_score?: unknown; calibrated_score?: unknown } | null | undefined): number {
+  const raw = Number(pd?.raw_score), cal = Number(pd?.calibrated_score);
+  return pd && Number.isFinite(raw) && Number.isFinite(cal) && Math.abs(cal - netScore) < 1e-9 ? raw : netScore;
+}
+
+/** Per-speaker mean and spread of UNCALIBRATED scores (at least 4 items), operational items excluded. */
+export function baselinesFrom(rows: BaselineRow[]): Map<string, SpeakerBaseline> {
+  const out = new Map<string, SpeakerBaseline>();
+  const buckets = new Map<string, number[]>();
+  for (const r of rows) {
+    if (r.relevance === 'operational') continue;   // never scored: not part of anyone's tone
+    const sp = extractSpeaker(r.title);
+    if (!sp) continue;
+    const key = sp.toLowerCase();
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key)!.push(Number(r.raw) || 0);
+  }
+  for (const [key, vals] of buckets) {
+    if (vals.length < 4) continue; // too thin to be a baseline
+    const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
+    const variance = vals.reduce((s, v) => s + (v - mean) ** 2, 0) / vals.length;
+    out.set(key, {
+      speaker: key,
+      mean: Math.round(mean * 1000) / 1000,
+      sd: Math.max(0.05, Math.sqrt(variance)),
+      n: vals.length,
+    });
+  }
+  return out;
+}
+
+/** Build per-speaker baselines from the bank's communication history (uncalibrated scores). */
 export async function loadSpeakerBaselines(
   bank: string,
   sbUrl: string,
   sbKey: string,
 ): Promise<Map<string, SpeakerBaseline>> {
-  const out = new Map<string, SpeakerBaseline>();
   try {
     const resp = await fetch(
-      `${sbUrl}/rest/v1/sentiment_items?select=title,net_score,relevance:policy_dimensions->>relevance&bank=eq.${bank}&is_statistical=eq.false&order=item_date.desc&limit=1500`,
+      `${sbUrl}/rest/v1/sentiment_items?select=title,net_score,relevance:policy_dimensions->>relevance,raw:policy_dimensions->>raw_score,cal:policy_dimensions->>calibrated_score&bank=eq.${bank}&is_statistical=eq.false&order=item_date.desc&limit=1500`,
       { headers: { Authorization: 'Bearer ' + sbKey, apikey: sbKey } },
     );
-    if (!resp.ok) return out;
-    const rows: { title: string; net_score: number; relevance: string | null }[] = await resp.json();
-    const buckets = new Map<string, number[]>();
-    for (const r of rows) {
-      if (r.relevance === 'operational') continue;   // never scored: not part of anyone's tone
-
-      const sp = extractSpeaker(r.title);
-      if (!sp) continue;
-      const key = sp.toLowerCase();
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key)!.push(Number(r.net_score) || 0);
-    }
-    for (const [key, vals] of buckets) {
-      if (vals.length < 4) continue; // too thin to be a baseline
-      const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
-      const variance = vals.reduce((s, v) => s + (v - mean) ** 2, 0) / vals.length;
-      out.set(key, {
-        speaker: key,
-        mean: Math.round(mean * 1000) / 1000,
-        sd: Math.max(0.05, Math.sqrt(variance)),
-        n: vals.length,
-      });
-    }
+    if (!resp.ok) return new Map();
+    const rows: { title: string; net_score: number; relevance: string | null; raw: string | null; cal: string | null }[] = await resp.json();
+    return baselinesFrom(rows.map(r => ({
+      title: r.title, relevance: r.relevance,
+      raw: rawScoreOf(Number(r.net_score) || 0, { raw_score: r.raw == null ? undefined : Number(r.raw), calibrated_score: r.cal == null ? undefined : Number(r.cal) }),
+    })));
   } catch (e) {
     console.log('speaker baselines unavailable:', e instanceof Error ? e.message : e);
+    return new Map();
   }
-  return out;
 }
 
 /**
