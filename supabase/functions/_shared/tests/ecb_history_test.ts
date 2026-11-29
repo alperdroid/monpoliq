@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts
-import { parseEcbIndex, titleKey, decodeHtml, ecbIndexUrl, boardMemberOn, titleSpeaker, parseSpeechCsvLine, speechTitle, speechesOfYear } from '../ecb-history.ts';
+import { parseEcbIndex, titleKey, decodeHtml, ecbIndexUrl, boardMemberOn, titleSpeaker, parseSpeechCsvLine, speechTitle, speechesOfYear, isEnglishText } from '../ecb-history.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -45,5 +45,13 @@ const csv = 'date|speakers|title|subtitle|contents\n2026-01-05|A|t1|s|x\n2025-12
 const stream = (text: string) => new ReadableStream<Uint8Array>({ start(c) { const b = new TextEncoder().encode(text); c.enqueue(b.slice(0, 37)); c.enqueue(b.slice(37)); c.close(); } });
 const y25 = await speechesOfYear(stream(csv), 2025);
 check('csv: one year from the stream, across chunk boundaries', y25.length === 2 && y25[0].title === 't2' && y25[1].contents === 'z', JSON.stringify(y25.map(s => s.title)));
+
+// Language: the frozen scorer reads English only
+const en = 'Inflation in the euro area has come down from its peak, but the path ahead is uncertain. We will ensure that inflation returns to our two per cent target in a timely manner, and our decisions will be based on the incoming data. The labour market has been resilient and wages are growing at a pace that is consistent with that outlook. ';
+const de = 'Die Inflation im Euroraum ist von ihrem Höhepunkt zurückgegangen, aber der weitere Weg ist unsicher. Wir werden sicherstellen, dass die Inflation zeitnah zu unserem Ziel von zwei Prozent zurückkehrt, und unsere Entscheidungen werden auf den eingehenden Daten beruhen. Der Arbeitsmarkt hat sich als robust erwiesen. ';
+const fr = "L'inflation dans la zone euro a reculé par rapport à son pic, mais la trajectoire reste incertaine. Nous veillerons à ce que l'inflation revienne à notre objectif de deux pour cent en temps voulu, et nos décisions seront fondées sur les données disponibles. Le marché du travail est resté solide. ";
+check('language: English speech kept', isEnglishText(en.repeat(2)));
+check('language: German and French speeches left out', !isEnglishText(de.repeat(2)) && !isEnglishText(fr.repeat(2)));
+check('language: too short to tell', !isEnglishText('The euro area.'));
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

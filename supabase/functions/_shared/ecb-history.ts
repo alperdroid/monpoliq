@@ -128,8 +128,20 @@ export const titleSpeaker = (title: string) => (title.includes(':') ? title.slic
 
 // ── The ECB's own dataset of every speech with its text (pipe-separated, newest first, one row per line) ──
 export const ECB_SPEECHES_CSV = 'https://www.ecb.europa.eu/press/key/shared/data/all_ECB_speeches.csv';
-/** Index pages for Executive Board speeches and interviews stop after this year; later speeches come from the CSV. */
+/**
+ * Index pages for Executive Board speeches and interviews stop after this year (in fact mid-2024: speeches in
+ * August, interviews in March). The CSV supplies later speeches and fills gaps in every year (see below).
+ */
 export const ECB_SPEECH_INDEX_LAST_YEAR = 2024;
+
+const EN_FUNCTION_WORDS = new Set(['the', 'of', 'and', 'to', 'is', 'that', 'for', 'with', 'as', 'are', 'this', 'by', 'we', 'it', 'has', 'have', 'which', 'from', 'our', 'will', 'not', 'be', 'been', 'their', 'would', 'these', 'more', 'than']);
+
+/** English prose: common English function words make up a clear share of the words (the frozen scorer is English-only). */
+export function isEnglishText(text: string): boolean {
+  const w = text.slice(0, 4000).toLowerCase().match(/\p{L}+/gu) ?? [];
+  if (w.length < 50) return false;
+  return w.filter(x => EN_FUNCTION_WORDS.has(x)).length / w.length >= 0.12;
+}
 
 export interface CsvSpeech { date: string; speakers: string; title: string; subtitle: string; contents: string }
 

@@ -48,8 +48,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   history is brought in line by sentiment-analysis mode 'recalibrate-history' (admin; dry run unless apply; paged).
 - ECB history before the live feeds (2017 on) comes from sentiment-analysis mode 'backfill-ecb-history' (admin; dry run
   unless apply; paged per year; _shared/ecb-history.ts): the ECB's yearly index pages (Executive Board speeches and
-  interviews to 2024; decisions, press conferences, accounts) and, from 2025, the ECB's all-speeches CSV (text, no page
-  URL: policy_dimensions.text_source). Only Executive Board members on the date (ECB_EXECUTIVE_BOARD, kept equal to the
+  interviews, which end mid-2024; decisions, press conferences, accounts) and the ECB's all-speeches CSV for every year:
+  speeches the index does not list (same title within 3 days), English only (isEnglishText; text, no page URL:
+  policy_dimensions.text_source). Only Executive Board members on the date (ECB_EXECUTIVE_BOARD, kept equal to the
   roster's ecb-board entries by a test); frozen scorer only; rows tagged backfill:ecb-history. The blog is left out.
 - Fed history (2017 on) comes from mode 'backfill-fed-history' (same routine, backfillHistory(); _shared/fed-history.ts):
   Board speeches from /newsevents/<year>-speeches.htm (live "Surname, Title" form) and, per FOMC meeting
@@ -109,5 +110,5 @@ deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     
 deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (6/6)
-deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (20/20)
+deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (23/23)
 deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (12/12)

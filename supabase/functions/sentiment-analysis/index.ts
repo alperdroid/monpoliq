@@ -28,7 +28,7 @@ import {
 } from '../_shared/bundesbank.ts';
 import {
   ECB_KINDS, ECB_HISTORY_FIRST_YEAR, ECB_SPEECH_INDEX_LAST_YEAR, ECB_SPEECHES_CSV, ecbIndexUrl, parseEcbIndex, titleKey,
-  boardMemberOn, titleSpeaker, speechTitle as ecbSpeechTitle, speechesOfYear, type EcbKind,
+  boardMemberOn, titleSpeaker, speechTitle as ecbSpeechTitle, speechesOfYear, isEnglishText, type EcbKind,
 } from '../_shared/ecb-history.ts';
 import {
   FED_HISTORY_FIRST_YEAR, fedSpeechesUrl, fomcHistoricalUrl, FOMC_CALENDARS_URL, parseFedSpeechPage, fomcDatesFrom,
@@ -2942,14 +2942,19 @@ async function ecbHistoryEntries(year: number, notes: string[]): Promise<HistEnt
       entries.push({ kind: e.kind, date: e.date, title: e.title, source: e.source, url: e.url });
     }
   }
-  if (year > ECB_SPEECH_INDEX_LAST_YEAR) {
-    const r = await sf(ECB_SPEECHES_CSV, 60000);
-    if (!r || !r.ok || !r.body) notes.push(`speeches dataset unavailable (${r?.status ?? 'no answer'})`);
-    else {
-      for (const sp of await speechesOfYear(r.body, year)) {
-        if (sp.date > today || !boardMemberOn(sp.speakers, sp.date)) continue;
-        entries.push({ kind: 'speech-csv', date: sp.date, title: ecbSpeechTitle(sp), source: 'ECB Press', url: '', text: sp.contents });
-      }
+  // The ECB's dataset of all speeches: the only source after the index pages end (mid-2024), and it fills gaps in
+  // every year (speeches and European Parliament hearings the index pages do not list). A speech the index lists
+  // (same title within three days) comes from the index, with its page; untranslated speeches stay out.
+  const indexed = entries.filter(e => e.kind === 'speeches' || e.kind === 'interviews');
+  const r = await sf(ECB_SPEECHES_CSV, 60000);
+  if (!r || !r.ok || !r.body) notes.push(`speeches dataset unavailable (${r?.status ?? 'no answer'})`);
+  else {
+    for (const sp of await speechesOfYear(r.body, year)) {
+      if (sp.date > today || !boardMemberOn(sp.speakers, sp.date)) continue;
+      const title = ecbSpeechTitle(sp);
+      if (indexed.some(e => titleKey(e.title) === titleKey(title) && dayDiff(e.date, sp.date) <= 3)) continue;
+      if (!isEnglishText(sp.contents)) continue;
+      entries.push({ kind: 'speech-csv', date: sp.date, title, source: 'ECB Press', url: '', text: sp.contents });
     }
   }
   return entries;
