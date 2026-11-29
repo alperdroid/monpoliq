@@ -1,15 +1,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Statistical Data Surprise Index
-// A macro print only moves policy expectations to the extent it deviates from
-// what was already expected. Statistical items are re-scored as a standardized
-// surprise: z = (actual − expected) / sigma, signed by whether a higher reading
-// is hawkish or dovish for that metric.
+// Statistical Data Surprise
+// How far a macro print deviated from what was expected: z = (actual − expected) / sigma, signed
+// by whether a higher reading is hawkish or dovish for that metric.
 //
-// The expectation is measured, not recalled: the previous print of the same
-// series, with sigma the typical size of that series' release-to-release
-// changes (its last 12 changes, at least 4). An AI model's recollection of
-// survey consensus was used before; it could invent figures and is no longer
-// used. Same blend as before: score = 0.35 · level + 0.65 · surprise.
+// The expectation is measured, not recalled: the previous print of the same series, with sigma the
+// typical size of that series' release-to-release changes (its last 12 changes, at least 4).
+//
+// The surprise is its own signal and does not change the stored score: the published index reads
+// each release's LEVEL (central banks react to inflation against target, not only to surprises; a
+// blend made persistently hot inflation look mild). The surprise is recorded in
+// policy_dimensions.surprise and shown on Edge Signals ("Data surprise").
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface SurprisableItem {
@@ -23,6 +23,7 @@ export interface SurprisableItem {
   stat_metric: string | null;
   stat_value: number | null;
   stat_weight: number;
+  policy_dimensions?: Record<string, unknown> | null;
 }
 
 /** A stored print of a series (sentiment_items: item_date, stat_metric, stat_value). */
@@ -66,10 +67,23 @@ export function trendExpectation(series: SeriesPoint[], metric: string, date: st
   return { expected: prior[prior.length - 1], sigma, n: changes.length };
 }
 
+export interface Surprise { expected: number; sigma: number; n: number; z: number; score: number }
+
+/** The surprise of `value` for `metric` on `date` against its own series' trend; null with too little history. */
+export function surpriseOf(series: SeriesPoint[], metric: string, date: string, value: number): Surprise | null {
+  const e = trendExpectation(series, metric, date);
+  if (!e || !Number.isFinite(value)) return null;
+  const z = (value - e.expected) / e.sigma;
+  // tanh squash keeps extreme prints inside [-1, 1] with diminishing returns
+  const score = Math.tanh(z / 2) * (directionFor(metric) === 'lh' ? -1 : 1);
+  const r = (x: number) => Math.round(x * 1000) / 1000;
+  return { expected: r(e.expected), sigma: r(e.sigma), n: e.n, z: Math.round(z * 100) / 100, score: r(score) };
+}
+
 /**
- * Re-scores statistical items as standardized surprises against their own series' trend.
- * `history` is the stored prints of the same bank (the new items are added to it). Items whose
- * series is too short keep their level score.
+ * Records each statistical item's surprise against its own series' trend in policy_dimensions.surprise.
+ * The score (the level) and the weight are left unchanged. `history` is the stored prints of the same
+ * bank (the new items are added to it). Items whose series is too short get no surprise.
  */
 export function applyTrendSurprise<T extends SurprisableItem>(items: T[], history: SeriesPoint[]): T[] {
   const series: SeriesPoint[] = [...history, ...items.filter(i => i.is_statistical)];
@@ -79,27 +93,11 @@ export function applyTrendSurprise<T extends SurprisableItem>(items: T[], histor
     if (it.stat_value === null || !Number.isFinite(it.stat_value)) continue;
     if ((it.reasons || []).some(r => r.startsWith('duplicate:'))) continue;
     eligible++;
-    const e = trendExpectation(series, it.stat_metric, it.item_date);
-    if (!e) continue;
-    const actual = it.stat_value as number;
-    const dir = directionFor(it.stat_metric);
-    const z = (actual - e.expected) / e.sigma;
-    // tanh squash keeps extreme prints inside [-1, 1] with diminishing returns
-    const surprise = Math.tanh(z / 2) * (dir === 'lh' ? -1 : 1);
-    const blended = 0.35 * it.net_score + 0.65 * surprise;
-    const score = Math.round(Math.max(-1, Math.min(1, blended)) * 1000) / 1000;
-    it.net_score = score;
-    it.label = score > 0.1 ? 'hawkish' : score < -0.1 ? 'dovish' : 'neutral';
-    const r = (x: number) => Math.round(x * 1000) / 1000;
-    it.reasons = [
-      ...(it.reasons || []).filter(x => !x.startsWith('surprise:')),
-      `surprise: actual ${actual} vs previous ${r(e.expected)} (z=${Math.round(z * 100) / 100}, sigma=${r(e.sigma)} from ${e.n} changes)`,
-    ];
-    // A large surprise is a more reliable policy signal than a routine print.
-    const conviction = Math.min(1.5, 1 + Math.abs(z) / 4);
-    it.stat_weight = Math.round(Math.max(0.5, (it.stat_weight || 1) * conviction) * 100) / 100;
+    const sp = surpriseOf(series, it.stat_metric, it.item_date, it.stat_value as number);
+    if (!sp) continue;
+    it.policy_dimensions = { ...(it.policy_dimensions || {}), surprise: { ...sp, against: 'previous print' } };
     applied++;
   }
-  console.log(`surprise index: re-scored ${applied}/${eligible} statistical items vs their own trend`);
+  console.log(`surprise index: recorded ${applied}/${eligible} statistical surprises vs their own trend`);
   return items;
 }

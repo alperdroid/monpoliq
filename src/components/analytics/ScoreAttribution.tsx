@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils';
 import { ExternalLink, Mic, Database } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { dynamicHalfLife, itemWeight, capSpeakerWeights, documentTier, TIER_LABEL, blendedAggregate, commsWindow, type WeightableItem } from '@/lib/scoring-weights';
+import { dynamicHalfLife, itemWeight, capSpeakerWeights, documentTier, TIER_LABEL, blendedAggregate, commsWindow, latestDataPrints, statWeight, type WeightableItem } from '@/lib/scoring-weights';
 import type { SentimentItem } from '@/lib/api/sentiment';
 
 /** Pull the speaker out of a title: "Cook, Economic Outlook" / "Frank Elderson: Europe's …" */
@@ -40,6 +40,21 @@ function contributions(items: SentimentItem[], bank: string, now: Date, channelW
       contribution: Math.round((w.contribution / den) * channelWeight * 1000) / 1000,
       share: Math.abs(w.contribution) / absTotal,
     }))
+    .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution));
+}
+
+/** The data channel: each economic series' latest print, by importance, no decay (as in statsAggregate). */
+function dataContributions(items: SentimentItem[], channelWeight = 1): Contribution[] {
+  const prints = latestDataPrints(items as unknown as WeightableItem[]) as unknown as SentimentItem[];
+  if (!prints.length) return [];
+  const weighted = prints.map(item => {
+    const w = statWeight(item as unknown as WeightableItem);
+    return { item, weight: w, contribution: item.net_score * w, share: 0 };
+  });
+  const den = weighted.reduce((s, w) => s + w.weight, 0) || 1;
+  const absTotal = weighted.reduce((s, w) => s + Math.abs(w.contribution), 0) || 1;
+  return weighted
+    .map(w => ({ ...w, contribution: Math.round((w.contribution / den) * channelWeight * 1000) / 1000, share: Math.abs(w.contribution) / absTotal }))
     .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution));
 }
 
@@ -123,8 +138,8 @@ export function ScoreAttribution({ allItems }: { allItems: SentimentItem[] }) {
     [comms, bank, now, alpha, narrativeWeight],
   );
   const statContribs = useMemo(
-    () => contributions(stats, bank, now, (1 - alpha) * narrativeWeight),
-    [stats, bank, now, alpha, narrativeWeight],
+    () => dataContributions(stats, (1 - alpha) * narrativeWeight),
+    [stats, alpha, narrativeWeight],
   );
 
   const commTotal = commContribs.reduce((s, c) => s + c.contribution, 0);
@@ -213,7 +228,7 @@ export function ScoreAttribution({ allItems }: { allItems: SentimentItem[] }) {
           <div className="flex items-center gap-1.5 mb-1">
             <Database className="w-3.5 h-3.5 text-chart-3" />
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
-              Top statistical contributions (60d)
+              Data: latest print per series (60d)
             </p>
             <span className="ml-auto text-[11px] font-mono font-semibold">{sign(statTotal)}</span>
           </div>

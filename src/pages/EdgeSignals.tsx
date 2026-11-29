@@ -9,6 +9,7 @@ import { SwingVoterPanel } from '@/components/edge/SwingVoterPanel';
 import { LastWordPanel } from '@/components/edge/LastWordPanel';
 import { ElasticityPanel } from '@/components/edge/ElasticityPanel';
 import { LeadLagPanel } from '@/components/edge/LeadLagPanel';
+import { DataSurprisePanel } from '@/components/edge/DataSurprisePanel';
 import { TextSignalsPanel, fetchTextSignals } from '@/components/edge/TextSignalsPanel';
 import { fetchTwoYearYields } from '@/lib/market-history-client';
 
@@ -80,6 +81,7 @@ const EdgeSignals = () => {
             <ElasticityPanel items={items} asOf={today} />
             <LeadLagPanel fed={weekly.FED} ecb={weekly.ECB} />
           </div>
+          <DataSurprisePanel items={items} asOf={today} />
         </>
       )}
     </div>

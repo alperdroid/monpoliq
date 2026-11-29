@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { statsAggregate, sentimentLabel, STATS_WINDOW_DAYS, type WeightableItem } from '@/lib/scoring-weights';
 import { useShowMore } from '@/components/analytics/ShowMore';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
@@ -13,21 +14,14 @@ import { RefreshCw, ExternalLink, Database } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 
-/** Compute stat score from a 60-day window for a given bank */
+/** The data channel of the published index: latest print per economic series in the last 60 days, by importance. */
 function compute60dStatScore(items: SentimentItem[], bank: string) {
   const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - 60);
+  cutoff.setDate(cutoff.getDate() - STATS_WINDOW_DAYS);
   const cs = cutoff.toISOString().split('T')[0];
-  const recent = items.filter(i => i.bank === bank && i.item_date >= cs && Math.abs(i.net_score) > 0.001);
-  if (!recent.length) return null;
-  return {
-    avg: Math.round(recent.reduce((s, i) => s + i.net_score, 0) / recent.length * 1000) / 1000,
-    count: recent.length,
-    label: (() => {
-      const avg = recent.reduce((s, i) => s + i.net_score, 0) / recent.length;
-      return avg <= -0.5 ? 'STRONGLY DOVISH' : avg < -0.1 ? 'DOVISH' : avg >= 0.5 ? 'STRONGLY HAWKISH' : avg > 0.1 ? 'HAWKISH' : 'NEUTRAL';
-    })(),
-  };
+  const agg = statsAggregate(items.filter(i => i.bank === bank && i.item_date >= cs) as unknown as WeightableItem[], bank);
+  if (!agg.n) return null;
+  return { avg: agg.avg, count: agg.n, label: sentimentLabel(agg.avg) };
 }
 
 const StatisticalData = () => {
@@ -212,7 +206,7 @@ function StatScoreCard({ bank, label, score }: {
             {score.avg > 0 ? '+' : ''}{score.avg.toFixed(3)}
           </p>
           <p className="text-[10px] text-muted-foreground">{score.label}</p>
-          <p className="text-[10px] text-muted-foreground">{score.count} items</p>
+          <p className="text-[10px] text-muted-foreground">{score.count} series, latest print each (market prices excluded)</p>
         </div>
       )}
     </div>

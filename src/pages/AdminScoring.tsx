@@ -131,6 +131,19 @@ export default function AdminScoring() {
   const [dsBusy, setDsBusy] = useState(false);
   const [dsResult, setDsResult] = useState<Record<string, unknown> | null>(null);
   const [dsErr, setDsErr] = useState<string | null>(null);
+  // Data releases stored with a blended surprise: back to their level score
+  const [slApply, setSlApply] = useState(false);
+  const [slConfirm, setSlConfirm] = useState(false);
+  const [slBusy, setSlBusy] = useState(false);
+  const [slResult, setSlResult] = useState<Record<string, unknown> | null>(null);
+  const [slErr, setSlErr] = useState<string | null>(null);
+  const runStatLevels = async () => {
+    setSlConfirm(false); setSlBusy(true); setSlErr(null); setSlResult(null);
+    const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'restore-stat-levels', apply: slApply } });
+    if (error || data?.error) setSlErr(String(data?.error || error?.message));
+    setSlResult(data ?? null);
+    setSlBusy(false);
+  };
   // History backfill (2017 on), from each bank's own records
   const [ehBank, setEhBank] = useState<'ecb' | 'fed'>('ecb');
   const thisYear = new Date().getUTCFullYear();
@@ -494,6 +507,34 @@ export default function AdminScoring() {
         {dsErr && <p className="text-xs text-destructive">{dsErr}</p>}
       </section>
 
+      {/* Data releases: level scores */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">Data releases: restore level scores</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          The index now reads each data release&rsquo;s level; surprises are a separate signal on Edge Signals. A few older
+          releases were stored with a blended score (0.35&middot;level + 0.65&middot;surprise) and a raised weight. This puts back
+          their level score and the series&rsquo; own weight. Unchecked: lists them. Checked: writes them.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={slApply} disabled={slBusy} onCheckedChange={v => setSlApply(v === true)} />
+            Apply (write the level scores)
+          </label>
+          <Button size="sm" disabled={slBusy} onClick={() => (slApply ? setSlConfirm(true) : runStatLevels())}>
+            {slBusy ? 'Running…' : 'Run'}
+          </Button>
+        </div>
+        {slResult && (
+          <div className="space-y-1 text-xs font-mono">
+            <p>{String(slResult.blended ?? 0)} blended releases{slResult.apply ? ` · written ${String(slResult.written ?? 0)}` : ' · dry run'}</p>
+            {Array.isArray(slResult.rows) && (slResult.rows as Record<string, unknown>[]).map((r, i) => (
+              <p key={i}>{String(r.bank ?? '')} {String(r.date)} {String(r.title).slice(0, 60)}: {r.status ? String(r.status) : `${String(r.from)} → ${String(r.to)} (weight ${String(r.weight_from)} → ${String(r.weight_to)})`}</p>
+            ))}
+          </div>
+        )}
+        {slErr && <p className="text-xs text-destructive">{slErr}</p>}
+      </section>
+
       {/* History backfill (ECB, Fed) */}
       <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold">History: backfill earlier years</h2>
@@ -789,6 +830,22 @@ export default function AdminScoring() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={runDissents}>Replace</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={slConfirm} onOpenChange={setSlConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restore level scores for blended data releases?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The listed releases get back their level score and their series&rsquo; weight; the old surprise text is kept in
+              policy_dimensions.surprise_note. The Dashboard data channel moves accordingly.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={runStatLevels}>Write</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

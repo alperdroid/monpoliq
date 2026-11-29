@@ -13,6 +13,8 @@ export interface WeightableItem {
   net_score: number;
   label?: string;
   stat_weight?: number;
+  /** Data series name (statistical items), e.g. 'CPI YoY'. */
+  stat_metric?: string | null;
 }
 
 const DAY = 86400000;
@@ -163,6 +165,52 @@ export function weightedAggregate(sub: WeightableItem[], bank?: string, now: Dat
   });
   const avg = den > 0 ? Math.round((num / den) * 1000) / 1000 : 0;
   return { avg, n: scored.length, dist, sentiment: sentimentLabel(avg), half_life_days: halfLife };
+}
+
+// ── The data channel ──
+// Economic releases only: market prices (the FRED breakeven and curve-spread series) are not data
+// about the economy, and the app compares tone with market pricing separately. Each series counts once,
+// at its latest print in the window: a monthly CPI print is the current information until the next one,
+// and daily or weekly series would otherwise outvote it by sheer count. Weighted by the series'
+// importance (stat_weight), with no recency decay inside the window.
+export const MARKET_SERIES = ['5Y Breakeven Inflation', '10Y-2Y Spread'];
+
+/** One key per data series (surveys, and items without a metric, are their own series). */
+export function dataSeriesKey(i: WeightableItem): string {
+  return i.stat_metric && i.stat_metric !== 'Survey' ? `${i.bank}|${i.stat_metric}` : `${i.bank}|${i.source}|${i.title}`;
+}
+
+/** The latest scored print of each economic series among `items` (market series left out). */
+export function latestDataPrints<T extends WeightableItem>(items: T[]): T[] {
+  const latest = new Map<string, T>();
+  for (const i of items) {
+    if (!i.is_statistical || Math.abs(i.net_score) <= 0.001) continue;
+    if (i.stat_metric && MARKET_SERIES.includes(i.stat_metric)) continue;
+    const k = dataSeriesKey(i);
+    const prev = latest.get(k);
+    if (!prev || i.item_date > prev.item_date) latest.set(k, i);
+  }
+  return [...latest.values()];
+}
+
+/** A data series' importance, as in itemWeight but without decay. */
+export const statWeight = (i: WeightableItem) => (i.stat_weight && i.stat_weight > 0 ? Math.min(3, i.stat_weight) / 2 : 0.5);
+
+export function statsAggregate(sub: WeightableItem[], bank?: string, now: Date = new Date()): Aggregate {
+  const prints = latestDataPrints(sub);
+  const halfLife = dynamicHalfLife(bank || prints[0]?.bank || 'FED', now);
+  if (!prints.length) return { avg: 0, n: 0, dist: {}, sentiment: 'NEUTRAL', half_life_days: halfLife };
+  let num = 0, den = 0;
+  const dist: Record<string, number> = {};
+  for (const it of prints) {
+    const w = statWeight(it);
+    num += it.net_score * w;
+    den += w;
+    const lb = it.label || (it.net_score > 0.1 ? 'hawkish' : it.net_score < -0.1 ? 'dovish' : 'neutral');
+    dist[lb] = (dist[lb] || 0) + 1;
+  }
+  const avg = den > 0 ? Math.round((num / den) * 1000) / 1000 : 0;
+  return { avg, n: prints.length, dist, sentiment: sentimentLabel(avg), half_life_days: halfLife };
 }
 
 // ── Layer 4: Aggregate = α·S_text + (1−α)·S_stats (mirrors the edge function) ──
@@ -331,10 +379,10 @@ export function blendedAggregate(all: WeightableItem[], bank?: string, now: Date
   const textItems = all.filter(i => !i.is_statistical);
   const statItems = all.filter(i => i.is_statistical);
   const t = weightedAggregate(textItems, bank, now);
-  const s = weightedAggregate(statItems, bank, now);
+  const s = statsAggregate(statItems, bank, now);
   const alpha = dynamicAlpha(
     textItems.filter(i => Math.abs(i.net_score) > 0.001),
-    statItems.filter(i => Math.abs(i.net_score) > 0.001),
+    latestDataPrints(statItems),
     bank,
     now,
   );

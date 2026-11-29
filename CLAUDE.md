@@ -71,11 +71,18 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   estimates and say so.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
-- Statistical surprise (_shared/consensus-surprise.ts, applyTrendSurprise): each print vs the previous print of
-  its own series, scaled by that series' recent release-to-release changes; no AI. Blend 0.35 level + 0.65 surprise.
+- Data channel of the index (statsAggregate in BOTH scoring-weights files; decided Nov 2026): economic releases only
+  (MARKET_SERIES, the FRED breakeven and 10Y-2Y spread, are left out), each series once at its latest print in the
+  60-day window (latestDataPrints, dataSeriesKey), weighted by stat_weight, with no recency decay inside the window.
+  Each release is scored by its LEVEL (sv thresholds / ss()). ScoreAttribution and the Statistical Data card use it.
+- Statistical surprise (_shared/consensus-surprise.ts, surpriseOf/applyTrendSurprise): each print vs the previous
+  print of its own series, scaled by that series' recent release-to-release changes; no AI. Recorded in
+  policy_dimensions.surprise and shown on Edge Signals "Data surprise" (src/lib/data-surprise.ts); it does NOT change
+  net_score or stat_weight. Older rows stored with the 0.35·level + 0.65·surprise blend are put back to their level
+  by sentiment-analysis mode 'restore-stat-levels' (admin; dry run unless apply).
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
   skipped by the frozen backfill, are not speaker-calibrated and do not count in speaker baselines.
-- Do not change weights, tiers, decay, the 10% speaker cap or the policy anchor
+- Do not change weights, tiers, decay (communications), the 10% speaker cap or the policy anchor
   (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts).
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the policy anchor and the rate facts in the
@@ -113,7 +120,7 @@ deno run --allow-read supabase/functions/_shared/tests/bundesbank_test.ts       
 deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      (12/12)
 deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     (16/16)
 deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)
-deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (7/7)
+deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (8/8)
 deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (18/18)
 deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (23/23)
 deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (12/12)

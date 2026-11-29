@@ -2544,6 +2544,53 @@ async function rescoreFrozen(bank: string, sbUrl: string, sbKey: string, apply: 
 }
 
 
+// ── Data releases stored with a blended surprise ──
+// Before the surprise became its own signal, some stored releases had their score replaced by
+// 0.35·level + 0.65·surprise and their weight raised. This puts back the level score and the series'
+// own weight, from the same rules that score new releases (FR for FRED, ss() for Eurostat titles).
+// Dry run unless apply.
+async function restoreStatLevels(sbUrl: string, sbKey: string, apply: boolean): Promise<Record<string, unknown>> {
+  const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
+  type Row = { id: string; bank: string; source: string; title: string; item_date: string; stat_metric: string | null; stat_value: number | null;
+    net_score: number; stat_weight: number | null; reasons: string[] | null; policy_dimensions: Record<string, unknown> | null };
+  const rows: Row[] = [];
+  for (let from = 0; from < 50000; from += 1000) {
+    const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=id,bank,source,title,item_date,stat_metric,stat_value,net_score,stat_weight,reasons,policy_dimensions&is_statistical=eq.true&order=item_date.asc&offset=${from}&limit=1000`, { headers: hd });
+    if (!r.ok) throw new Error('could not read statistical items: ' + r.status);
+    const page: Row[] = await r.json();
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  const blended = rows.filter(r => (r.reasons || []).some(x => x.startsWith('surprise:')));
+  const out: Record<string, unknown>[] = [];
+  let written = 0;
+  for (const r of blended) {
+    let level: { score: number; label: string; w: number } | null = null;
+    const fr = r.source === 'FRED' ? FR.find(f => f.met === r.stat_metric) : undefined;
+    if (fr && r.stat_value != null) {
+      const v = sv(r.stat_value, fr.ht, fr.dt, fr.dir, fr.w, fr.met);
+      level = { score: v.net_score, label: v.label, w: fr.w };
+    } else {
+      const v = ss(r.title);
+      if (v) level = { score: v.ns, label: v.lb, w: v.w };
+    }
+    const note = (r.reasons || []).find(x => x.startsWith('surprise:'));
+    if (!level) { out.push({ id: r.id, date: r.item_date, title: r.title, status: 'no level rule for this series: unchanged' }); continue; }
+    out.push({ id: r.id, bank: r.bank, date: r.item_date, title: r.title, from: r.net_score, to: level.score, weight_from: r.stat_weight, weight_to: level.w });
+    if (!apply) continue;
+    const body = {
+      net_score: level.score, label: level.label, stat_weight: level.w,
+      reasons: [...(r.reasons || []).filter(x => !x.startsWith('surprise:')), 'level-restored'],
+      policy_dimensions: { ...(r.policy_dimensions || {}), surprise_note: note },
+    };
+    const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${r.id}`, {
+      method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }, body: JSON.stringify(body),
+    });
+    if (p.ok) written++;
+  }
+  return { mode: 'restore-stat-levels', apply, statistical_rows: rows.length, blended: blended.length, written, rows: out };
+}
+
 // ── Member communications ──
 // MEMBER_SOURCE=bis (default): BIS speech texts (euro-area NCB governors, regional Fed
 //   presidents) plus, for the FED, presidents' speeches from the regional banks' own sites;
@@ -3226,7 +3273,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -3245,6 +3292,13 @@ Deno.serve(async (req) => {
       });
     }
     //   { "mode": "rebuild-dissents", "apply": false }   (FOMC dissents from the statements; dry run by default)
+    if (body.mode === 'restore-stat-levels') {
+      try {
+        return new Response(JSON.stringify(await restoreStatLevels(sbUrl, sbKey, body.apply === true)), { headers: { ...CH, 'Content-Type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
+      }
+    }
     if (body.mode === 'backfill-ecb-history' || body.mode === 'backfill-fed-history') {
       try {
         const out = await backfillHistory(body.mode === 'backfill-fed-history' ? 'FED' : 'ECB', Number(body.year), sbUrl, sbKey,

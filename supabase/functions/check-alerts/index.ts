@@ -32,7 +32,7 @@ serve(async (req) => {
     const cutoff = new Date(Date.now() - 90 * 86400000).toISOString().split("T")[0];
     const { data: recentItems } = await sb
       .from("sentiment_items")
-      .select("bank, source, title, item_date, is_statistical, net_score, stat_weight")
+      .select("bank, source, title, item_date, is_statistical, net_score, label, stat_weight, stat_metric")
       .gte("item_date", cutoff)
       .order("item_date", { ascending: false })
       .limit(1000);
