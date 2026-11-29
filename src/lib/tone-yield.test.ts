@@ -44,6 +44,7 @@ describe('tone vs 2-year yield', () => {
     const r = leadLagToneYield(weeklyToneYield(items, 'FED', yields, START, to));
     expect(r.verdict).toBe('yields-lead');
     expect(r.before!).toBeGreaterThan(r.band!);
+    expect(r.stable).toBe(true);
   });
 
   it('finds tone leading when yields follow what was said', () => {
@@ -76,5 +77,23 @@ describe('tone vs 2-year yield', () => {
     expect(wk.status).toBe('pushback');
     expect(wk.yieldBefore).toBeCloseTo(40, 5);
     expect(m.weeks.filter(w => w.status === 'followed').length).toBeGreaterThan(m.weeks.filter(w => w.status === 'pushback').length);
+  });
+
+  it('a long hawkish stretch with rising yields does not read as yields leading (tone against its own recent weeks)', () => {
+    const g = rng(5);
+    // regimes: hawkish and rising (weeks 40-99), dovish and falling (100-149); no week-to-week link
+    const regime = (t: number) => (t >= 40 && t < 100 ? 1 : t >= 100 && t < 150 ? -1 : 0);
+    const dY = Array.from({ length: WEEKS + 1 }, (_, t) => 6 * regime(t) + 6 * g());
+    const tone = dY.map((_, t) => 0.25 * regime(t) + 0.05 * g());
+    const { yields, items, to } = build(dY, tone);
+    const w = weeklyToneYield(items, 'FED', yields, START, to);
+    const r = leadLagToneYield(w);
+    // the level of tone tracked the yield trend all along; read against recent weeks, earlier yield moves explain nothing
+    expect(Math.abs(r.before!)).toBeLessThan(r.band!);
+    expect(r.verdict).not.toBe('yields-lead');
+    expect(r.halves).toHaveLength(2);
+    // the first weeks have too little history for a shift
+    expect(w[0].shift).toBeNull();
+    expect(w[5].shift).not.toBeNull();
   });
 });

@@ -39,8 +39,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   Browser fallback for the Edge Signals 2-year yields only (src/lib/market-history-client.ts), used when the
   market-history function cannot be reached: US Treasury daily par yield curve (the DGS2 source) and the same ECB series.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): who moves first, words or yields
-  (src/lib/tone-yield.ts: weekly tone FLOW, not the 45-day index, whose window echoes items back ~6 weeks later; vs the
-  2-year yield since 2019 from market-history long2y; lead–lag with a chance band, and pushback weeks), swing-voter map, last word before the blackout, reaction elasticity, Fed→ECB lead-lag, all
+  (src/lib/tone-yield.ts: weekly tone FLOW, not the 45-day index, whose window echoes items back ~6 weeks later, read as
+  its SHIFT against the previous 8 weeks, since tone levels track yield trends at every lag; vs the 2-year yield since
+  2019 from market-history long2y; lead–lag with a chance band, checked on each half of the sample, and pushback weeks), swing-voter map, last word before the blackout, reaction elasticity, Fed→ECB lead-lag, all
   computed from frozen scores, the roster and the calendar. Document signals (statement changes and FOMC dissents,
   press-conference prepared vs Q&A, minutes/accounts vs presser, Beige Book districts) come from sentiment-analysis
   mode 'text-signals' (admin; _shared/text-signals.ts) and are stored in analysis_cache 'text-signals'/'latest'.

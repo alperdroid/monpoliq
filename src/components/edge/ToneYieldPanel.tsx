@@ -3,7 +3,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLin
 import { ArrowLeftRight } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
-import { weeklyToneYield, leadLagToneYield, responseMap, MIN_WEEKS, type WeekStatus, type LeadVerdict } from '@/lib/tone-yield';
+import { weeklyToneYield, leadLagToneYield, responseMap, MIN_WEEKS, type WeekStatus, type LeadVerdict, type LeadLagResult } from '@/lib/tone-yield';
 import type { Item, Obs } from '@/lib/edge-signals';
 import { EdgeCard, signed } from './EdgeCard';
 
@@ -26,6 +26,14 @@ const STATUS: Record<WeekStatus, { label: string; cls: string }> = {
 const bp = (x: number | null | undefined) => (x == null ? '—' : `${x > 0 ? '+' : ''}${x.toFixed(0)}bp`);
 const shortDate = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const monthYear = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/** "(not stable)" when the halves disagree; "(weak)" when the deciding correlation is under 1.5× the chance band. */
+function qualifier(l: LeadLagResult): string {
+  if (l.verdict === 'no-link' || l.verdict === 'too-little-data') return '';
+  if (!l.stable) return ' (not stable)';
+  const c = Math.abs((l.verdict === 'tone-leads' ? l.after : l.before) ?? 0);
+  return l.band != null && c < 1.5 * l.band ? ' (weak)' : '';
+}
 
 export function ToneYieldPanel({ items, yields, asOf, loading = false, source }: {
   items: Item[];
@@ -51,7 +59,7 @@ export function ToneYieldPanel({ items, yields, asOf, loading = false, source }:
   const resp = view?.resp;
   const recent = resp ? [...resp.weeks].reverse().slice(0, 10) : [];
   const moved = view?.recentMove != null && resp && Math.abs(view.recentMove) >= resp.moveBp;
-  const expect = lead?.verdict === 'yields-lead' && moved && view?.recentMove != null
+  const expect = lead?.verdict === 'yields-lead' && lead.stable && moved && view?.recentMove != null
     ? `Yields ${view.recentMove > 0 ? 'rose' : 'fell'} ${Math.abs(view.recentMove).toFixed(0)}bp in the two weeks to ${shortDate(view.recentTo!)}: on this pattern, expect the committee's tone to ${view.recentMove > 0 ? 'firm' : 'soften'}. If it doesn't, that is pushback.`
     : view?.recentMove != null
       ? `Yields ${view.recentMove >= 0 ? 'up' : 'down'} ${Math.abs(view.recentMove).toFixed(0)}bp in the last two weeks${moved ? '' : ', a small move'}.`
@@ -61,8 +69,8 @@ export function ToneYieldPanel({ items, yields, asOf, loading = false, source }:
     <EdgeCard
       icon={ArrowLeftRight}
       title="1 · Who moves first: words or yields"
-      what="Each week, the average tone of what the committee said, against the 2-year yield in the two weeks before and after. Shows which one tends to move first, and flags weeks when members pushed back against a yield move instead of following it."
-      read="How to read it: bars left of zero compare tone with earlier yield moves, bars right of zero with later ones; bars beyond the dashed lines are unlikely to be chance. Pushback (tone clearly leaning against the yield move just before it) is the signal worth acting on when yields normally lead: the committee is resisting market pricing."
+      what="Each week, how the committee's tone shifted against its own previous eight weeks, compared with the 2-year yield in the two weeks before and after. Shows which one tends to move first, and flags weeks when members pushed back against a yield move instead of following it."
+      read="How to read it: bars left of zero compare the tone shift with earlier yield moves, bars right of zero with later ones; bars beyond the dashed lines are unlikely to be chance. Tone is read against its own recent weeks because long hawkish or dovish stretches (2020, 2022–23) otherwise line up with yield trends at every lag. A turn in which words and yields move together can still look like a lead, so the result is checked on each half of the sample. Pushback: tone shifting against the yield move just before it."
       right={
         <Tabs value={bank} onValueChange={v => setBank(v as Bank)}>
           <TabsList className="h-7">
@@ -81,15 +89,20 @@ export function ToneYieldPanel({ items, yields, asOf, loading = false, source }:
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div className="col-span-2 md:col-span-1">
               <p className="text-muted-foreground">Verdict</p>
-              <p className="text-base font-semibold">{VERDICT[lead.verdict].text}</p>
+              <p className="text-base font-semibold">{VERDICT[lead.verdict].text}{qualifier(lead)}</p>
               <p className="text-[10px] text-muted-foreground">{VERDICT[lead.verdict].sub} · {lead.n} weeks{lead.from ? ` since ${monthYear(lead.from)}` : ''}</p>
+              {lead.halves && lead.halves.length === 2 && (
+                <p className="text-[10px] text-muted-foreground">
+                  {lead.halves.map(h => `${monthYear(h.from)}–${monthYear(h.to)}: before ${signed(h.before)}, after ${signed(h.after)}`).join(' · ')}
+                </p>
+              )}
             </div>
             <div>
-              <p className="text-muted-foreground">Tone vs yields 2 wks before</p>
+              <p className="text-muted-foreground">Tone shift vs yields 2 wks before</p>
               <p className={cn('font-mono text-base', lead.before != null && lead.band != null && Math.abs(lead.before) > lead.band ? 'font-semibold text-foreground' : 'text-muted-foreground')}>{signed(lead.before)}</p>
             </div>
             <div>
-              <p className="text-muted-foreground">Tone vs yields 2 wks after</p>
+              <p className="text-muted-foreground">Tone shift vs yields 2 wks after</p>
               <p className={cn('font-mono text-base', lead.after != null && lead.band != null && Math.abs(lead.after) > lead.band ? 'font-semibold text-foreground' : 'text-muted-foreground')}>{signed(lead.after)}</p>
             </div>
             <div>
@@ -138,6 +151,7 @@ export function ToneYieldPanel({ items, yields, asOf, loading = false, source }:
                       <th className="text-left font-medium py-1">Week to</th>
                       <th className="text-right font-medium">Yields before</th>
                       <th className="text-right font-medium">Tone</th>
+                      <th className="text-right font-medium">Shift</th>
                       <th className="text-left font-medium pl-3">Response</th>
                       <th className="text-right font-medium">Yields after</th>
                     </tr>
@@ -147,7 +161,8 @@ export function ToneYieldPanel({ items, yields, asOf, loading = false, source }:
                       <tr key={w.date} className="border-b border-border/50">
                         <td className="py-1 font-mono">{shortDate(w.date)}</td>
                         <td className="text-right font-mono">{bp(w.yieldBefore)}</td>
-                        <td className={cn('text-right font-mono', w.toneZ > 0.5 ? 'text-signal-hawkish' : w.toneZ < -0.5 ? 'text-signal-dovish' : '')}>{signed(w.tone)}</td>
+                        <td className="text-right font-mono text-muted-foreground">{signed(w.tone)}</td>
+                        <td className={cn('text-right font-mono', w.toneZ > 0.5 ? 'text-signal-hawkish' : w.toneZ < -0.5 ? 'text-signal-dovish' : '')}>{signed(w.shift)}</td>
                         <td className="pl-3"><span className={cn('rounded px-1.5 py-0.5', STATUS[w.status].cls)}>{STATUS[w.status].label}</span></td>
                         <td className="text-right font-mono text-muted-foreground">{bp(w.yieldAfter)}</td>
                       </tr>
@@ -155,7 +170,7 @@ export function ToneYieldPanel({ items, yields, asOf, loading = false, source }:
                   </tbody>
                 </table>
               </div>
-              <p className="text-[10px] text-muted-foreground mt-1">A move is two-week yields beyond ±{resp.moveBp.toFixed(0)}bp; tone counts as leaning when half a standard deviation from its average.</p>
+              <p className="text-[10px] text-muted-foreground mt-1">A move is two-week yields beyond ±{resp.moveBp.toFixed(0)}bp; a shift counts as leaning when half a standard deviation from zero (tone against the previous eight weeks).</p>
             </div>
           </div>
           {source && <p className="text-[10px] text-muted-foreground">2-year yields: {source}</p>}
