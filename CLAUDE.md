@@ -42,6 +42,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   press-conference prepared vs Q&A, minutes/accounts vs presser, Beige Book districts) come from sentiment-analysis
   mode 'text-signals' (admin; _shared/text-signals.ts) and are stored in analysis_cache 'text-signals'/'latest'.
 - Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
+  Fitted decision model (src/lib/empirical-model.ts, no AI): logistic P(hike)/P(cut) from comms, stats, anchor and
+  last-word shift as known the day before each meeting, judged leave-one-out. Pivot/multi-horizon panels are AI
+  estimates and say so.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
 - Statistical surprise (_shared/consensus-surprise.ts, applyTrendSurprise): each print vs the previous print of

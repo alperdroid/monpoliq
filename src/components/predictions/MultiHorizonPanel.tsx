@@ -139,6 +139,7 @@ export function MultiHorizonPanel() {
           </span>
         )}
       </div>
+      <p className="text-[10px] text-muted-foreground">Near-term and policy-path views are an AI estimate (Gemini reading the scores); the meeting odds are the main model&apos;s. For calibrated odds, see Track Record.</p>
       <div className="grid md:grid-cols-2 gap-6">
         <BankHorizon label="Federal Reserve" data={data.fed} />
         <BankHorizon label="European Central Bank" data={data.ecb} />

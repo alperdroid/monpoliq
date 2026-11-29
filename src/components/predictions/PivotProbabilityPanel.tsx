@@ -177,6 +177,7 @@ export function PivotProbabilityPanel() {
           </Button>
         </div>
       </div>
+      <p className="text-[10px] text-muted-foreground">AI estimate (Gemini reading the scores), not a fitted model. For calibrated odds, see the fitted model and its out-of-sample score under Track Record.</p>
 
       {isLoading || !data ? (
         <div className="grid md:grid-cols-2 gap-4">
