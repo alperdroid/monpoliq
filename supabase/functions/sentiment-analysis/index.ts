@@ -14,6 +14,7 @@ import { applySpeakerCalibration, calibrateItem, baselinesFrom, rawScoreOf, page
 import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-guidance.ts';
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
 import { aiChatCompletions } from '../_shared/ai.ts';
+import { unknownModeError } from '../_shared/modes.ts';
 import {
   statementDelta, fomcVote, fomcDissents, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
   BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
@@ -3231,6 +3232,11 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: CH });
   try {
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+    // Refuse modes this deployment does not know instead of falling through to a full scrape.
+    const modeError = unknownModeError(body.mode);
+    if (modeError) {
+      return new Response(JSON.stringify({ error: modeError }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
+    }
     const rawBank = (body.bank || 'both').toLowerCase();
     const bank = rawBank === 'fed' ? 'FED' : rawBank === 'ecb' ? 'ECB' : 'both';
     const days = body.days || 365;

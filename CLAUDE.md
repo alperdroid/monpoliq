@@ -106,6 +106,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   dates; keep it off unless verified sources are required.
   ADMIN_EMAILS: comma-separated emails allowed to run maintenance modes.
 - sentiment-analysis has verify_jwt = false: any mode that writes data must check isAdminRequest().
+- sentiment-analysis refuses modes it does not know (_shared/modes.ts KNOWN_MODES, unknownModeError); only a request
+  without a mode (or 'scrape') runs the scrape. Add every new mode to KNOWN_MODES (tests/modes_test.ts checks it).
+  Before this guard an Admin button for a not-yet-deployed mode ran the old scrape instead.
 
 ## Checks before any commit
 
@@ -124,3 +127,4 @@ deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   
 deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (18/18)
 deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (23/23)
 deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (12/12)
+deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
