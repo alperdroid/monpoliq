@@ -11,6 +11,7 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { FROZEN_MODEL } from '@/lib/scoring-provenance';
+import { ensureBackendMode } from '@/lib/api/backend-modes';
 
 /**
  * Admin page for the switch from Gemini scoring to the frozen scorer.
@@ -111,6 +112,7 @@ export default function AdminScoring() {
   const runRecalibrate = async () => {
     setRcConfirm(false); setRcBusy(true); setRcErr(null); setRcLog([]);
     try {
+      await ensureBackendMode('recalibrate-history');
       for (const bank of ['fed', 'ecb']) {
         let offset: number | null = 0;
         while (offset != null) {
@@ -139,6 +141,7 @@ export default function AdminScoring() {
   const [slErr, setSlErr] = useState<string | null>(null);
   const runStatLevels = async () => {
     setSlConfirm(false); setSlBusy(true); setSlErr(null); setSlResult(null);
+    try { await ensureBackendMode('restore-stat-levels'); } catch (e) { setSlErr((e as Error).message); setSlBusy(false); return; }
     const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'restore-stat-levels', apply: slApply } });
     if (error || data?.error) setSlErr(String(data?.error || error?.message));
     setSlResult(data ?? null);
@@ -157,6 +160,7 @@ export default function AdminScoring() {
   const runEcbHistory = async () => {
     setEhConfirm(false); setEhBusy(true); setEhErr(null); setEhLog([]);
     try {
+      await ensureBackendMode(`backfill-${ehBank}-history`);
       for (let year = ehFrom; year <= ehTo; year++) {
         let offset: number | null = 0;
         while (offset != null) {

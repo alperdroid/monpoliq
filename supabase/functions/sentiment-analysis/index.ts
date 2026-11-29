@@ -14,7 +14,7 @@ import { applySpeakerCalibration, calibrateItem, baselinesFrom, rawScoreOf, page
 import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-guidance.ts';
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
 import { aiChatCompletions } from '../_shared/ai.ts';
-import { unknownModeError } from '../_shared/modes.ts';
+import { unknownModeError, KNOWN_MODES } from '../_shared/modes.ts';
 import {
   statementDelta, fomcVote, fomcDissents, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
   BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
@@ -3272,7 +3272,8 @@ Deno.serve(async (req) => {
 
     // Read-only capability check for the document-signal control. No cache writes or scoring.
     if (body.mode === 'text-signals-access') {
-      return new Response(JSON.stringify({ can_recompute: await isAdminRequest(req, sbUrl) }), {
+      // modes: what this deployment knows, so the app can tell an older deployment before sending a new mode
+      return new Response(JSON.stringify({ can_recompute: await isAdminRequest(req, sbUrl), modes: KNOWN_MODES }), {
         headers: { ...CH, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       });
     }

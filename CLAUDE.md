@@ -108,7 +108,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - sentiment-analysis has verify_jwt = false: any mode that writes data must check isAdminRequest().
 - sentiment-analysis refuses modes it does not know (_shared/modes.ts KNOWN_MODES, unknownModeError); only a request
   without a mode (or 'scrape') runs the scrape. Add every new mode to KNOWN_MODES (tests/modes_test.ts checks it).
-  Before this guard an Admin button for a not-yet-deployed mode ran the old scrape instead.
+  Before this guard an Admin button for a not-yet-deployed mode ran the old scrape instead. 'text-signals-access'
+  (read-only) also returns `modes`; the Admin page checks it (src/lib/api/backend-modes.ts) before sending a new mode.
 
 ## Checks before any commit
 
