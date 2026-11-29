@@ -128,7 +128,10 @@ serve(async (req) => {
     const fedMktW = mktWeight(fedDays);
     const ecbMktW = mktWeight(ecbDays);
     const marketProbs = (bank: string) => {
-      const inst = marketInstruments.find((m: any) => m.bank === bank && m.market_hike_prob != null);
+      // the next meeting's published pricing (earliest upcoming reference date with probabilities)
+      const inst = marketInstruments
+        .filter((m: any) => m.bank === bank && m.market_hike_prob != null && String(m.reference_date) >= todayISO)
+        .sort((a: any, b: any) => String(a.reference_date).localeCompare(String(b.reference_date)))[0];
       if (!inst) return null;
       return { hike: Number(inst.market_hike_prob) || 0, hold: Number(inst.market_hold_prob) || 0, cut: Number(inst.market_cut_prob) || 0 };
     };
@@ -426,6 +429,13 @@ Consider current market expectations, geopolitical tensions, and any emerging ri
 
     // Add metadata
     prediction.generated_at = new Date().toISOString();
+    prediction.model_version = "v7";
+    // Published market pricing of the next meeting at the time of this prediction: the track
+    // record's market benchmark (null when no sourced pricing was found).
+    prediction.market_snapshot = {
+      fed: fedMktProbs ? { ...fedMktProbs, meeting: nextMeeting("FED") } : null,
+      ecb: ecbMktProbs ? { ...ecbMktProbs, meeting: nextMeeting("ECB") } : null,
+    };
     prediction.data_summary = {
       fed_comms_count: fedComms.length,
       ecb_comms_count: ecbComms.length,

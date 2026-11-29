@@ -7,6 +7,7 @@ import { Brain, LineChart } from 'lucide-react';
 import { PivotProbabilityPanel } from '@/components/predictions/PivotProbabilityPanel';
 import { MultiHorizonPanel } from '@/components/predictions/MultiHorizonPanel';
 import { MarketSentimentTable } from '@/components/predictions/MarketSentimentTable';
+import { TrackRecordPanel } from '@/components/predictions/TrackRecordPanel';
 
 
 
@@ -104,6 +105,9 @@ const Predictions = () => {
 
 
 
+
+      {/* Track record of past predictions */}
+      <TrackRecordPanel />
 
       {/* Multi-Horizon Forecasts */}
       <MultiHorizonPanel />
