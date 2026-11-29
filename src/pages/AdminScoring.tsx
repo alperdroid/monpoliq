@@ -131,7 +131,8 @@ export default function AdminScoring() {
   const [dsBusy, setDsBusy] = useState(false);
   const [dsResult, setDsResult] = useState<Record<string, unknown> | null>(null);
   const [dsErr, setDsErr] = useState<string | null>(null);
-  // ECB history backfill (2017 on), from the ECB's own records
+  // History backfill (2017 on), from each bank's own records
+  const [ehBank, setEhBank] = useState<'ecb' | 'fed'>('ecb');
   const thisYear = new Date().getUTCFullYear();
   const [ehFrom, setEhFrom] = useState(2019);
   const [ehTo, setEhTo] = useState(thisYear);
@@ -147,7 +148,7 @@ export default function AdminScoring() {
         let offset: number | null = 0;
         while (offset != null) {
           const { data, error } = await supabase.functions.invoke('sentiment-analysis', {
-            body: { mode: 'backfill-ecb-history', year, apply: ehApply, offset, limit: ehApply ? 10 : 6 },
+            body: { mode: `backfill-${ehBank}-history`, year, apply: ehApply, offset, limit: ehApply ? 10 : 6 },
           });
           if (error || data?.error) throw new Error(`${year}: ${String(data?.error || error?.message)}`);
           setEhLog(l => [...l, data]);
@@ -493,17 +494,26 @@ export default function AdminScoring() {
         {dsErr && <p className="text-xs text-destructive">{dsErr}</p>}
       </section>
 
-      {/* ECB history backfill */}
+      {/* History backfill (ECB, Fed) */}
       <section className="rounded-xl border border-border bg-card p-4 space-y-3">
-        <h2 className="text-sm font-semibold">ECB history: backfill earlier years</h2>
+        <h2 className="text-sm font-semibold">History: backfill earlier years</h2>
         <p className="text-xs text-muted-foreground leading-snug">
-          The live feeds reach back to early 2025. This adds earlier ECB communications from the ECB&rsquo;s own records:
-          Executive Board speeches and interviews (yearly index pages to 2024, then the ECB&rsquo;s dataset of all speeches),
-          monetary policy decisions, press conferences and accounts. Only Executive Board members on the date count; items
-          already stored are skipped; scoring is the frozen scorer, as for new items. Unchecked: counts each year and scores a
-          sample without writing. Checked: writes the year page by page.
+          The live feeds reach back to early 2025. This adds earlier communications from each bank&rsquo;s own records.
+          ECB: Executive Board speeches and interviews (yearly index pages to 2024, then the ECB&rsquo;s dataset of all speeches),
+          monetary policy decisions, press conferences and accounts. Fed: Board members&rsquo; speeches and, for every FOMC
+          meeting, the statement, minutes and press-conference transcript (regional presidents are not included). Items already
+          stored are skipped; scoring is the frozen scorer, as for new items. Unchecked: counts each year and scores a sample
+          without writing. Checked: writes the year page by page.
         </p>
         <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            Bank
+            <select className="rounded border border-border bg-background px-2 py-1 text-sm" value={ehBank} disabled={ehBusy}
+              onChange={e => { setEhBank(e.target.value as 'ecb' | 'fed'); setEhLog([]); }}>
+              <option value="ecb">ECB</option>
+              <option value="fed">Fed</option>
+            </select>
+          </label>
           <label className="flex items-center gap-2 text-sm">
             From
             <select className="rounded border border-border bg-background px-2 py-1 text-sm" value={ehFrom} disabled={ehBusy}
@@ -528,7 +538,7 @@ export default function AdminScoring() {
           <div className="space-y-1 text-xs font-mono">
             {ehLog.map((r, i) => (
               <p key={i}>
-                {String(r.year)}{r.apply ? ` · page from ${String(r.offset)}` : ''}: {String(r.listed)} listed · {String(r.already_stored)} already stored ·
+                {String(r.bank ?? '')} {String(r.year)}{r.apply ? ` · page from ${String(r.offset)}` : ''}: {String(r.listed)} listed · {String(r.already_stored)} already stored ·
                 {' '}{String(r.to_add)} to add{r.apply ? ` · written ${String(r.saved)}` : ''}
                 {Array.isArray(r.notes) && (r.notes as string[]).length ? ` · ${(r.notes as string[]).join('; ')}` : ''}
               </p>
@@ -786,11 +796,11 @@ export default function AdminScoring() {
       <AlertDialog open={ehConfirm} onOpenChange={setEhConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Add ECB history for {ehFrom === ehTo ? ehFrom : `${ehFrom}–${ehTo}`}?</AlertDialogTitle>
+            <AlertDialogTitle>Add {ehBank === 'ecb' ? 'ECB' : 'Fed'} history for {ehFrom === ehTo ? ehFrom : `${ehFrom}–${ehTo}`}?</AlertDialogTitle>
             <AlertDialogDescription>
-              New ECB communications are written to sentiment_items (about 150–200 a year), scored by the frozen scorer.
-              Stored items are not changed. Each new row carries the reason tag backfill:ecb-history, so the batch can be
-              found and removed later. Keep this page open until it finishes.
+              New {ehBank === 'ecb' ? 'ECB' : 'Fed'} communications are written to sentiment_items (about 80–200 a year), scored
+              by the frozen scorer. Stored items are not changed. Each new row carries the reason tag backfill:{ehBank}-history,
+              so the batch can be found and removed later. Keep this page open until it finishes.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

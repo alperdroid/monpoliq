@@ -44,3 +44,15 @@ describe('ECB Executive Board terms (backend backfill list vs roster)', () => {
     expect(speakerOf('Fabio Panetta: Opening remarks', 'ECB', '2024-03-01')?.institution).toBe("Banca d'Italia");
   });
 });
+
+describe('Fed Board history', () => {
+  it('attributes backfilled speeches to the governor serving then', () => {
+    expect(speakerOf('Yellen, The Economic Outlook', 'FED', '2017-06-01')?.name).toBe('Janet Yellen');
+    expect(speakerOf('Clarida, Monetary Policy Strategy', 'FED', '2019-11-14')?.role).toBe('Vice Chair');
+    expect(speakerOf('Clarida, Monetary Policy Strategy', 'FED', '2023-01-01')).toBeNull();
+  });
+  it('a 2019 committee has the 2019 Board, not today\'s', () => {
+    const board2019 = currentMembers('FED', '2019-06-01').filter(m => m.body === 'fed-board').map(m => m.name).sort();
+    expect(board2019).toEqual(['Jerome Powell', 'Lael Brainard', 'Michelle Bowman', 'Randal Quarles', 'Richard Clarida'].sort());
+  });
+});

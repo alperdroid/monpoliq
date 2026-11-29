@@ -51,6 +51,12 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   interviews to 2024; decisions, press conferences, accounts) and, from 2025, the ECB's all-speeches CSV (text, no page
   URL: policy_dimensions.text_source). Only Executive Board members on the date (ECB_EXECUTIVE_BOARD, kept equal to the
   roster's ecb-board entries by a test); frozen scorer only; rows tagged backfill:ecb-history. The blog is left out.
+- Fed history (2017 on) comes from mode 'backfill-fed-history' (same routine, backfillHistory(); _shared/fed-history.ts):
+  Board speeches from /newsevents/<year>-speeches.htm (live "Surname, Title" form) and, per FOMC meeting
+  (fomchistorical<year> / fomccalendars), the statement, minutes and press-conference transcript at the live URLs.
+  A "monetary…a" page counts as an FOMC statement only if it records the vote (isFomcStatementText), else a facility
+  or strategy release would be read as a hold. SEP tables and regional presidents are not backfilled. Rows tagged
+  backfill:fed-history. Former Board members are in the roster with since/until (since = joined the committee).
 - dissent_history (FED) is rebuilt from the FOMC statements by sentiment-analysis mode 'rebuild-dissents' (admin; dry run
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
 - Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
@@ -104,3 +110,4 @@ deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (6/6)
 deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (20/20)
+deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (12/12)

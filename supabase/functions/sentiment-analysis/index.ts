@@ -30,6 +30,10 @@ import {
   ECB_KINDS, ECB_HISTORY_FIRST_YEAR, ECB_SPEECH_INDEX_LAST_YEAR, ECB_SPEECHES_CSV, ecbIndexUrl, parseEcbIndex, titleKey,
   boardMemberOn, titleSpeaker, speechTitle as ecbSpeechTitle, speechesOfYear, type EcbKind,
 } from '../_shared/ecb-history.ts';
+import {
+  FED_HISTORY_FIRST_YEAR, fedSpeechesUrl, fomcHistoricalUrl, FOMC_CALENDARS_URL, parseFedSpeechPage, fomcDatesFrom,
+  fomcMeetingDocs, isFomcStatementText,
+} from '../_shared/fed-history.ts';
 import { bisArchiveTargets, REGIONAL_FED_TARGETS, feedLinks, speechLinks, linkDate, dateRange, type ProbeTarget } from '../_shared/source-probe.ts';
 import {
   REMARK_SOURCES, GDELT_WINDOW_DAYS, remarkSurname, verifyArticle, gdeltUrl, parseGdelt, rankCandidates, daysBetween,
@@ -2905,17 +2909,22 @@ async function fetchBisMemberSpeeches(bank: string, existing: Set<string>, cutof
   return out;
 }
 
-// ── ECB history backfill ──
-// The live feeds only reach back to early 2025. This reads earlier years from the ECB's own records:
-// yearly index pages (Executive Board speeches and interviews to 2024; decisions, press conferences and
-// accounts every year) and, for 2025 on, the ECB's dataset of all speeches with their texts. Same titles,
-// sources, Layer-1 filter, frozen scorer (decision path for "Monetary policy decisions") and speaker
-// calibration as the live scrape; only Executive Board members count for speeches and interviews.
-// Paged over the year's documents in date order; dry run unless apply.
-interface HistEntry { kind: EcbKind | 'speech-csv'; date: string; title: string; source: string; url: string; text?: string }
+// ── History backfill (ECB and Fed) ──
+// The live feeds only reach back to early 2025. These read earlier years from each bank's own records:
+//   ECB: yearly index pages (Executive Board speeches and interviews to 2024; decisions, press conferences,
+//        accounts every year) and, from 2025, the ECB's dataset of all speeches with their texts;
+//   Fed: Board members' speeches (yearly pages) and each FOMC meeting's statement, minutes and press
+//        conference transcript at the URLs the live scrapers read.
+// Same titles, sources, survey filter, Layer-1 filter, frozen scorer (decision path for rate decisions) and
+// speaker calibration as the live scrape; only rate-setters on the date. Paged over a year's documents in
+// date order; dry run unless apply. Rows are tagged backfill:<bank>-history.
+interface HistEntry {
+  kind: string; date: string; title: string; source: string; url: string;
+  text?: string;        // text in hand (ECB speeches dataset); else read from url
+  altUrl?: string;      // second place to read it (FOMC press conference HTML page)
+}
 
-async function ecbHistoryEntries(year: number): Promise<{ entries: HistEntry[]; notes: string[] }> {
-  const notes: string[] = [];
+async function ecbHistoryEntries(year: number, notes: string[]): Promise<HistEntry[]> {
   const today = new Date().toISOString().slice(0, 10);
   const kinds: EcbKind[] = year <= ECB_SPEECH_INDEX_LAST_YEAR
     ? ['speeches', 'interviews', 'decisions', 'statements', 'accounts']
@@ -2943,16 +2952,32 @@ async function ecbHistoryEntries(year: number): Promise<{ entries: HistEntry[]; 
       }
     }
   }
-  entries.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
-  return { entries, notes };
+  return entries;
 }
 
-async function loadEcbCommKeys(sbUrl: string, sbKey: string): Promise<{ urls: Set<string>; titles: Map<string, string[]> }> {
+async function fedHistoryEntries(year: number, notes: string[]): Promise<HistEntry[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  const entries: HistEntry[] = [];
+  const [speeches, hist, cal] = await Promise.all([
+    sf(fedSpeechesUrl(year), 20000), sf(fomcHistoricalUrl(year), 20000), sf(FOMC_CALENDARS_URL, 20000),
+  ]);
+  if (speeches && speeches.ok) {
+    for (const e of parseFedSpeechPage(await speeches.text())) if (e.date <= today && e.date.startsWith(String(year))) entries.push(e);
+  } else notes.push(`speeches page unavailable (${speeches?.status ?? 'no answer'})`);
+  // meetings: the historical page (published ~5 years on), else the calendars page
+  const dates = new Set<string>();
+  for (const r of [hist, cal]) if (r && r.ok) for (const d of fomcDatesFrom(await r.text())) if (d.startsWith(String(year))) dates.add(d);
+  if (!dates.size) notes.push('no FOMC meetings found for the year');
+  for (const d of [...dates].sort()) for (const e of fomcMeetingDocs(d)) if (e.date <= today) entries.push(e);
+  return entries;
+}
+
+async function loadCommKeys(bank: 'FED' | 'ECB', sbUrl: string, sbKey: string): Promise<{ urls: Set<string>; titles: Map<string, string[]> }> {
   const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
   const urls = new Set<string>(), titles = new Map<string, string[]>();
   for (let from = 0; ; from += 1000) {
-    const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=title,item_date,url&bank=eq.ECB&is_statistical=eq.false&order=item_date.asc&offset=${from}&limit=1000`, { headers: hd });
-    if (!r.ok) throw new Error('could not read stored ECB items: ' + r.status);
+    const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=title,item_date,url&bank=eq.${bank}&is_statistical=eq.false&order=item_date.asc&offset=${from}&limit=1000`, { headers: hd });
+    if (!r.ok) throw new Error(`could not read stored ${bank} items: ${r.status}`);
     const rows: { title: string; item_date: string; url: string | null }[] = await r.json();
     for (const row of rows) {
       if (row.url) urls.add(canonicalUrl(row.url));
@@ -2966,13 +2991,20 @@ async function loadEcbCommKeys(sbUrl: string, sbKey: string): Promise<{ urls: Se
 
 const dayDiff = (a: string, b: string) => Math.abs(new Date(a).getTime() - new Date(b).getTime()) / 86400000;
 
-async function backfillEcbHistory(year: number, sbUrl: string, sbKey: string, apply: boolean, offset = 0, limit = 10) {
-  if (!Number.isInteger(year) || year < ECB_HISTORY_FIRST_YEAR || year > new Date().getUTCFullYear()) {
-    throw new Error(`year must be between ${ECB_HISTORY_FIRST_YEAR} and this year`);
+async function backfillHistory(bank: 'FED' | 'ECB', year: number, sbUrl: string, sbKey: string, apply: boolean, offset = 0, limit = 10) {
+  const first = bank === 'ECB' ? ECB_HISTORY_FIRST_YEAR : FED_HISTORY_FIRST_YEAR;
+  if (!Number.isInteger(year) || year < first || year > new Date().getUTCFullYear()) {
+    throw new Error(`year must be between ${first} and this year`);
   }
-  const [{ entries, notes }, stored] = await Promise.all([ecbHistoryEntries(year), loadEcbCommKeys(sbUrl, sbKey)]);
-  // already stored: same page, or the same title within three days (feed dates can differ from the delivery date)
-  const isStored = (e: HistEntry) => (e.url && stored.urls.has(canonicalUrl(e.url)))
+  const tag = `backfill:${bank.toLowerCase()}-history`;
+  const notes: string[] = [];
+  const [listed, stored] = await Promise.all([
+    bank === 'ECB' ? ecbHistoryEntries(year, notes) : fedHistoryEntries(year, notes),
+    loadCommKeys(bank, sbUrl, sbKey),
+  ]);
+  const entries = listed.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  // already stored: same page (either address), or the same title within three days (feed dates can differ)
+  const isStored = (e: HistEntry) => (e.url && stored.urls.has(canonicalUrl(e.url))) || (e.altUrl && stored.urls.has(canonicalUrl(e.altUrl)))
     || (stored.titles.get(titleKey(e.title)) ?? []).some(d => dayDiff(d, e.date) <= 3);
   const byKind: Record<string, { listed: number; stored: number }> = {};
   for (const e of entries) {
@@ -2980,19 +3012,31 @@ async function backfillEcbHistory(year: number, sbUrl: string, sbKey: string, ap
     k.listed++; if (isStored(e)) k.stored++;
   }
   const todo = entries.filter(e => !isStored(e));
-  // apply walks the year in pages; a dry run scores a sample of the new documents without writing
+  // apply walks the year in pages; a dry run reads and scores a sample of the new documents without writing
   const page = apply ? entries.slice(offset, offset + limit).filter(e => !isStored(e)) : todo.slice(0, limit);
 
   const rows: Record<string, unknown>[] = [];
   const docs: (RawComm & { kind: string })[] = [];
+  const skip = (e: HistEntry, status: string) => rows.push({ date: e.date, kind: e.kind, title: e.title, status });
   for (let i = 0; i < page.length; i += 4) {
     const batch = page.slice(i, i + 4);
-    const texts = await Promise.all(batch.map(e => (e.text != null ? Promise.resolve(e.text) : fetchPageText(e.url))));
+    const read = await Promise.all(batch.map(async e => {
+      if (e.text != null) return { text: e.text, url: e.url };
+      let text = await fetchPageText(e.url);
+      if (!isReadableProse(text || '', 150) && e.altUrl) {
+        const alt = await fetchPageText(e.altUrl);
+        if (isReadableProse(alt || '', 150)) return { text: alt, url: e.altUrl };
+      }
+      return { text: text || '', url: e.url };
+    }));
     batch.forEach((e, j) => {
-      const text = texts[j] || '';
-      if (shouldReclassifyAsStatistical(e.title, e.source)) { rows.push({ date: e.date, kind: e.kind, title: e.title, status: 'survey: statistical channel, not backfilled' }); return; }
-      if (!isReadableProse(text, 150)) { rows.push({ date: e.date, kind: e.kind, title: e.title, status: 'no readable text' }); return; }
-      docs.push({ title: e.title, text, date: e.date, url: e.url, source: e.source, bank: 'ECB', kind: e.kind });
+      const { text, url } = read[j];
+      if (!text) { skip(e, 'not published'); return; }
+      if (shouldReclassifyAsStatistical(e.title, e.source)) { skip(e, 'survey: statistical channel, not backfilled'); return; }
+      if (!isReadableProse(text, 150)) { skip(e, 'no readable text'); return; }
+      // a "monetary…a" release that records no vote is not an FOMC statement (it would be read as a hold)
+      if (e.kind === 'statement' && !isFomcStatementText(text)) { skip(e, 'not an FOMC policy statement'); return; }
+      docs.push({ title: e.title, text, date: e.date, url, source: e.source, bank, kind: e.kind });
     });
   }
 
@@ -3000,9 +3044,9 @@ async function backfillEcbHistory(year: number, sbUrl: string, sbKey: string, ap
   const part = partitionForScoring(docs);
   for (const { doc: c, verdict } of part.noise) {
     items.push({
-      bank: 'ECB', source: c.source, item_date: c.date, title: c.title, url: c.url,
+      bank, source: c.source, item_date: c.date, title: c.title, url: c.url,
       is_statistical: false, hawk_pts: 0, dove_pts: 0, net_score: 0, label: 'neutral',
-      word_count: c.text.split(/\s+/).length, reasons: [verdict.reason, 'backfill:ecb-history'],
+      word_count: c.text.split(/\s+/).length, reasons: [verdict.reason, tag],
       stat_metric: null, stat_value: null, stat_weight: 0, policy_dimensions: { relevance: verdict.relevance },
     });
   }
@@ -3011,11 +3055,11 @@ async function backfillEcbHistory(year: number, sbUrl: string, sbKey: string, ap
     const f = await scoreCombined(c.text, async () => ({ score: 0, label: 'neutral', reasoning: '' }), 'frozen-only',
       isDecisionDoc(c.title, c.source) ? 'decision' : 'general');
     items.push({
-      bank: 'ECB', source: c.source, item_date: c.date, title: c.title, url: c.url,
+      bank, source: c.source, item_date: c.date, title: c.title, url: c.url,
       is_statistical: false,
       hawk_pts: f.score > 0 ? Math.round(f.score * 10) : 0, dove_pts: f.score < 0 ? Math.round(-f.score * 10) : 0,
       net_score: f.score, label: f.label, word_count: c.text.split(/\s+/).length,
-      reasons: ['ai:' + f.reasoning, verdict.reason, 'backfill:ecb-history'],
+      reasons: ['ai:' + f.reasoning, verdict.reason, tag],
       stat_metric: null, stat_value: null, stat_weight: 0,
       policy_dimensions: {
         relevance: verdict.relevance, ...(f.dimensions || {}), ...(f.audit ? { scoring_audit: f.audit } : {}),
@@ -3025,7 +3069,7 @@ async function backfillEcbHistory(year: number, sbUrl: string, sbKey: string, ap
     });
   }
   items = dedupItems(items);
-  items = await applySpeakerCalibration(items, 'ECB', sbUrl, sbKey);
+  items = await applySpeakerCalibration(items, bank, sbUrl, sbKey);
 
   let saved = 0;
   if (apply && items.length) {
@@ -3042,7 +3086,7 @@ async function backfillEcbHistory(year: number, sbUrl: string, sbKey: string, ap
           policy_dimensions: it.policy_dimensions ?? null,
         }))),
       });
-      if (r.ok) saved += batch.length; else console.error('ECB history persist error:', r.status, await r.text());
+      if (r.ok) saved += batch.length; else console.error(`${bank} history persist error:`, r.status, await r.text());
     }
   }
   const kindOf = new Map(docs.map(d => [`${d.title}|${d.date}`, d.kind]));
@@ -3052,7 +3096,7 @@ async function backfillEcbHistory(year: number, sbUrl: string, sbKey: string, ap
   }
   rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   return {
-    mode: 'backfill-ecb-history', year, apply, notes, by_kind: byKind,
+    mode: `backfill-${bank.toLowerCase()}-history`, bank, year, apply, notes, by_kind: byKind,
     listed: entries.length, already_stored: entries.length - todo.length, to_add: todo.length,
     offset, next_offset: apply && offset + limit < entries.length ? offset + limit : null,
     saved, rows,
@@ -3164,7 +3208,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -3183,9 +3227,10 @@ Deno.serve(async (req) => {
       });
     }
     //   { "mode": "rebuild-dissents", "apply": false }   (FOMC dissents from the statements; dry run by default)
-    if (body.mode === 'backfill-ecb-history') {
+    if (body.mode === 'backfill-ecb-history' || body.mode === 'backfill-fed-history') {
       try {
-        const out = await backfillEcbHistory(Number(body.year), sbUrl, sbKey, body.apply === true, Number(body.offset) || 0, Math.min(Number(body.limit) || 10, 25));
+        const out = await backfillHistory(body.mode === 'backfill-fed-history' ? 'FED' : 'ECB', Number(body.year), sbUrl, sbKey,
+          body.apply === true, Number(body.offset) || 0, Math.min(Number(body.limit) || 10, 25));
         return new Response(JSON.stringify(out), { headers: { ...CH, 'Content-Type': 'application/json' } });
       } catch (e) {
         return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
