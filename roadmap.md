@@ -3,3 +3,4 @@
 - [x] Verify the dashboard and duplicate-document regression tests.
 - [x] Restore Policy Taxonomy for the latest completed meetings and verify real statement coverage.
 - [x] Export all available monthly index history, independent of the chart window, and verify the signed-in download.
+- [x] Prevent unauthorized document-signal recompute controls, handle denied refreshes safely, and verify a live administrator refresh.

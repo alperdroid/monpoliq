@@ -7,6 +7,8 @@ import { FileDiff, Mic, BookOpen, ScrollText } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { COMMITTEE_ROSTER, isCurrent, isFomcVoter } from '@/data/committee-roster';
 import { EdgeCard, signed, toneClass } from './EdgeCard';
+import { useAuth } from '@/hooks/useAuth';
+import { canRecomputeTextSignals, recomputeTextSignals } from '@/lib/api/text-signal-refresh';
 
 interface Vote { for: number | null; against: number | null; dissenters: string | null; preferred: 'hike' | 'cut' | null }
 export interface StatementRow { bank: string; meeting: string; previous: string; url: string; level: number; marginal: number | null; added: string[]; removed: string[]; vote: Vote | null }
@@ -148,26 +150,39 @@ function BeigeBook({ editions }: { editions: BeigeEdition[] }) {
 
 export function TextSignalsPanel() {
   const qc = useQueryClient();
+  const { user } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const accessKey = ['text-signals-access', user?.id];
+  const { data: canRecompute = false } = useQuery({
+    queryKey: accessKey,
+    queryFn: () => canRecomputeTextSignals(!!user),
+    enabled: !!user,
+    staleTime: 1000 * 60 * 5,
+  });
   const { data, isLoading, error } = useQuery({ queryKey: ['text-signals'], queryFn: fetchTextSignals, staleTime: 1000 * 60 * 30 });
 
   const refresh = async () => {
+    if (!user || !canRecompute || refreshing) return;
     setRefreshing(true); setMsg(null);
-    const { data: r, error: e } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'text-signals' } });
-    setRefreshing(false);
-    if (e || r?.error) setMsg(r?.error || 'Refresh failed (admins only).');
-    else { setMsg('Updated.'); qc.invalidateQueries({ queryKey: ['text-signals'] }); }
+    try {
+      const result = await recomputeTextSignals();
+      setMsg(result.message);
+      if (result.denied) qc.setQueryData(accessKey, false);
+      if (result.ok) await qc.invalidateQueries({ queryKey: ['text-signals'] });
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-muted-foreground">
         <span className="flex items-center gap-1.5"><ScrollText className="w-3.5 h-3.5" />
           Document signals {data?.generated_at ? `· computed ${new Date(data.generated_at).toLocaleString()}` : ''}</span>
-        <span className="flex items-center gap-2">
-          {msg && <span>{msg}</span>}
-          <Button size="sm" variant="outline" className="h-6 text-[10px]" disabled={refreshing} onClick={refresh}>{refreshing ? 'Computing…' : 'Recompute (admin)'}</Button>
+        <span className="flex flex-wrap items-center gap-2">
+          {msg && <span role="status">{msg}</span>}
+          {canRecompute && user && <Button size="sm" variant="outline" className="h-7 text-[13px]" disabled={refreshing} onClick={refresh}>{refreshing ? 'Computing…' : 'Recompute (admin)'}</Button>}
         </span>
       </div>
       {isLoading ? null : error ? <p className="text-xs text-muted-foreground">Document signals unavailable: {(error as Error).message}</p>
