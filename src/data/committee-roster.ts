@@ -72,7 +72,16 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
     until: '2027-01-03', note: 'Leaving on 3 Jan 2027 for a senior IMF role (announced 24 Sep 2026)' },
   { name: 'Piero Cipollone', patterns: ['cipollone'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2023-11-01', termEnd: '2031-10-31' },
   { name: 'Frank Elderson', patterns: ['elderson'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2020-12-15', termEnd: '2026-12-14' },
-  { name: 'Luis de Guindos', patterns: ['guindos'], bank: 'ECB', body: 'ecb-board', role: 'Vice-President', institution: 'European Central Bank', until: '2026-06-01' },
+  { name: 'Luis de Guindos', patterns: ['guindos'], bank: 'ECB', body: 'ecb-board', role: 'Vice-President', institution: 'European Central Bank', since: '2018-06-01', until: '2026-06-01' },
+  // former Executive Board members, kept for attributing their past communications (backfilled ECB history)
+  { name: 'Fabio Panetta', patterns: ['panetta'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2020-01-01', until: '2023-11-01',
+    note: "Governor of the Banca d'Italia from 1 Nov 2023" },
+  { name: 'Mario Draghi', patterns: ['draghi'], bank: 'ECB', body: 'ecb-board', role: 'President', institution: 'European Central Bank', since: '2011-11-01', until: '2019-11-01' },
+  { name: 'Vítor Constâncio', patterns: ['constâncio', 'constancio'], bank: 'ECB', body: 'ecb-board', role: 'Vice-President', institution: 'European Central Bank', since: '2010-06-01', until: '2018-06-01' },
+  { name: 'Peter Praet', patterns: ['praet'], bank: 'ECB', body: 'ecb-board', role: 'Chief Economist', institution: 'European Central Bank', since: '2011-06-01', until: '2019-06-01' },
+  { name: 'Benoît Cœuré', patterns: ['cœuré', 'coeuré', 'coeure'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2012-01-01', until: '2020-01-01' },
+  { name: 'Yves Mersch', patterns: ['mersch'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2012-12-15', until: '2020-12-15' },
+  { name: 'Sabine Lautenschläger', patterns: ['lautenschläger', 'lautenschlaeger'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2014-01-27', until: '2019-11-01' },
 
   // ── Euro-area national central bank governors (21 countries) ──
   { name: 'Martin Kocher', patterns: ['kocher'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Oesterreichische Nationalbank', since: '2025-09-01' },
@@ -86,7 +95,7 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
   { name: 'Joachim Nagel', patterns: ['nagel'], bank: 'ECB', body: 'ecb-ncb', role: 'President', institution: 'Deutsche Bundesbank' },
   { name: 'Yannis Stournaras', patterns: ['stournaras'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bank of Greece', note: 'Third term from June 2026' },
   { name: 'Gabriel Makhlouf', patterns: ['makhlouf'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Ireland', note: 'Second term from Sep 2026' },
-  { name: 'Fabio Panetta', patterns: ['panetta'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: "Banca d'Italia" },
+  { name: 'Fabio Panetta', patterns: ['panetta'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: "Banca d'Italia", since: '2023-11-01' },
   { name: 'Mārtiņš Kazāks', patterns: ['kazāks', 'kazaks'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Latvijas Banka' },
   { name: 'Gediminas Šimkus', patterns: ['šimkus', 'simkus'], bank: 'ECB', body: 'ecb-ncb', role: 'Chairman of the Board', institution: 'Bank of Lithuania', note: 'Second term from Apr 2026' },
   { name: 'Gaston Reinesch', patterns: ['reinesch'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banque centrale du Luxembourg' },

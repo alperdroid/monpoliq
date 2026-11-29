@@ -26,3 +26,21 @@ describe('roster', () => {
     expect(speakerOf('Boris Vujčić: euro outlook', 'ECB', '2025-05-01')?.name).toBe('Boris Vujčić');
   });
 });
+
+describe('ECB Executive Board terms (backend backfill list vs roster)', () => {
+  it('every Executive Board term in the backfill list matches a roster entry with the same dates', async () => {
+    const { ECB_EXECUTIVE_BOARD } = await import('../../supabase/functions/_shared/ecb-history');
+    const board = COMMITTEE_ROSTER.filter(m => m.bank === 'ECB' && m.body === 'ecb-board');
+    for (const t of ECB_EXECUTIVE_BOARD) {
+      const r = board.find(m => m.name === t.name && m.since === t.since);
+      expect(r, t.name).toBeTruthy();
+      expect(r!.until ?? null, t.name).toBe(t.until ?? null);
+    }
+    expect(board.length).toBe(ECB_EXECUTIVE_BOARD.length);
+  });
+
+  it('Panetta is a Board member before Nov 2023 and Bank of Italy governor after', () => {
+    expect(speakerOf('Fabio Panetta: The present and future of money', 'ECB', '2021-12-10')?.institution).toBe('European Central Bank');
+    expect(speakerOf('Fabio Panetta: Opening remarks', 'ECB', '2024-03-01')?.institution).toBe("Banca d'Italia");
+  });
+});

@@ -38,13 +38,19 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   (market curve vs the model's next-meeting path). Never ask a model for rates or prices.
   Browser fallback for the Edge Signals 2-year yields only (src/lib/market-history-client.ts), used when the
   market-history function cannot be reached: US Treasury daily par yield curve (the DGS2 source) and the same ECB series.
-- Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): tone–pricing gap (index vs 2Y yield
-  from market-history), swing-voter map, last word before the blackout, reaction elasticity, Fed→ECB lead-lag, all
+- Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): who moves first, words or yields
+  (src/lib/tone-yield.ts: weekly tone FLOW, not the 45-day index, whose window echoes items back ~6 weeks later; vs the
+  2-year yield since 2019 from market-history long2y; lead–lag with a chance band, and pushback weeks), swing-voter map, last word before the blackout, reaction elasticity, Fed→ECB lead-lag, all
   computed from frozen scores, the roster and the calendar. Document signals (statement changes and FOMC dissents,
   press-conference prepared vs Q&A, minutes/accounts vs presser, Beige Book districts) come from sentiment-analysis
   mode 'text-signals' (admin; _shared/text-signals.ts) and are stored in analysis_cache 'text-signals'/'latest'.
 - Speaker calibration uses baselines of UNCALIBRATED scores (rawScoreOf: raw_score when calibrated). The stored
   history is brought in line by sentiment-analysis mode 'recalibrate-history' (admin; dry run unless apply; paged).
+- ECB history before the live feeds (2017 on) comes from sentiment-analysis mode 'backfill-ecb-history' (admin; dry run
+  unless apply; paged per year; _shared/ecb-history.ts): the ECB's yearly index pages (Executive Board speeches and
+  interviews to 2024; decisions, press conferences, accounts) and, from 2025, the ECB's all-speeches CSV (text, no page
+  URL: policy_dimensions.text_source). Only Executive Board members on the date (ECB_EXECUTIVE_BOARD, kept equal to the
+  roster's ecb-board entries by a test); frozen scorer only; rows tagged backfill:ecb-history. The blog is left out.
 - dissent_history (FED) is rebuilt from the FOMC statements by sentiment-analysis mode 'rebuild-dissents' (admin; dry run
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
 - Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
@@ -97,3 +103,4 @@ deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     
 deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (6/6)
+deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (20/20)

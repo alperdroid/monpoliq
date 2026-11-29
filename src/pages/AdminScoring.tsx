@@ -131,6 +131,33 @@ export default function AdminScoring() {
   const [dsBusy, setDsBusy] = useState(false);
   const [dsResult, setDsResult] = useState<Record<string, unknown> | null>(null);
   const [dsErr, setDsErr] = useState<string | null>(null);
+  // ECB history backfill (2017 on), from the ECB's own records
+  const thisYear = new Date().getUTCFullYear();
+  const [ehFrom, setEhFrom] = useState(2019);
+  const [ehTo, setEhTo] = useState(thisYear);
+  const [ehApply, setEhApply] = useState(false);
+  const [ehConfirm, setEhConfirm] = useState(false);
+  const [ehBusy, setEhBusy] = useState(false);
+  const [ehLog, setEhLog] = useState<Record<string, unknown>[]>([]);
+  const [ehErr, setEhErr] = useState<string | null>(null);
+  const runEcbHistory = async () => {
+    setEhConfirm(false); setEhBusy(true); setEhErr(null); setEhLog([]);
+    try {
+      for (let year = ehFrom; year <= ehTo; year++) {
+        let offset: number | null = 0;
+        while (offset != null) {
+          const { data, error } = await supabase.functions.invoke('sentiment-analysis', {
+            body: { mode: 'backfill-ecb-history', year, apply: ehApply, offset, limit: ehApply ? 10 : 6 },
+          });
+          if (error || data?.error) throw new Error(`${year}: ${String(data?.error || error?.message)}`);
+          setEhLog(l => [...l, data]);
+          // a dry run reports the whole year and scores a sample; apply walks the year page by page
+          offset = ehApply ? (data?.next_offset ?? null) : null;
+        }
+      }
+    } catch (e) { setEhErr(String((e as Error).message || e)); }
+    setEhBusy(false);
+  };
   const runDissents = async () => {
     setDsConfirm(false); setDsBusy(true); setDsErr(null); setDsResult(null);
     const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'rebuild-dissents', apply: dsApply } });
@@ -466,6 +493,53 @@ export default function AdminScoring() {
         {dsErr && <p className="text-xs text-destructive">{dsErr}</p>}
       </section>
 
+      {/* ECB history backfill */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">ECB history: backfill earlier years</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          The live feeds reach back to early 2025. This adds earlier ECB communications from the ECB&rsquo;s own records:
+          Executive Board speeches and interviews (yearly index pages to 2024, then the ECB&rsquo;s dataset of all speeches),
+          monetary policy decisions, press conferences and accounts. Only Executive Board members on the date count; items
+          already stored are skipped; scoring is the frozen scorer, as for new items. Unchecked: counts each year and scores a
+          sample without writing. Checked: writes the year page by page.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            From
+            <select className="rounded border border-border bg-background px-2 py-1 text-sm" value={ehFrom} disabled={ehBusy}
+              onChange={e => { const v = +e.target.value; setEhFrom(v); if (v > ehTo) setEhTo(v); }}>
+              {Array.from({ length: thisYear - 2016 }, (_, i) => 2017 + i).map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+            to
+            <select className="rounded border border-border bg-background px-2 py-1 text-sm" value={ehTo} disabled={ehBusy}
+              onChange={e => { const v = +e.target.value; setEhTo(v); if (v < ehFrom) setEhFrom(v); }}>
+              {Array.from({ length: thisYear - 2016 }, (_, i) => 2017 + i).map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={ehApply} disabled={ehBusy} onCheckedChange={v => setEhApply(v === true)} />
+            Apply (write the new items)
+          </label>
+          <Button size="sm" disabled={ehBusy} onClick={() => (ehApply ? setEhConfirm(true) : runEcbHistory())}>
+            {ehBusy ? 'Running…' : 'Run'}
+          </Button>
+        </div>
+        {ehLog.length > 0 && (
+          <div className="space-y-1 text-xs font-mono">
+            {ehLog.map((r, i) => (
+              <p key={i}>
+                {String(r.year)}{r.apply ? ` · page from ${String(r.offset)}` : ''}: {String(r.listed)} listed · {String(r.already_stored)} already stored ·
+                {' '}{String(r.to_add)} to add{r.apply ? ` · written ${String(r.saved)}` : ''}
+                {Array.isArray(r.notes) && (r.notes as string[]).length ? ` · ${(r.notes as string[]).join('; ')}` : ''}
+              </p>
+            ))}
+            <textarea readOnly className="w-full h-32 text-[11px] font-mono rounded border border-border bg-background p-2"
+              value={JSON.stringify(ehLog, null, 1)} onFocus={e => e.currentTarget.select()} />
+          </div>
+        )}
+        {ehErr && <p className="text-xs text-destructive">{ehErr}</p>}
+      </section>
+
       {/* Regional Fed presidents' speeches: preview */}
       <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold">Regional Fed presidents&rsquo; speeches (preview)</h2>
@@ -705,6 +779,23 @@ export default function AdminScoring() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={runDissents}>Replace</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={ehConfirm} onOpenChange={setEhConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Add ECB history for {ehFrom === ehTo ? ehFrom : `${ehFrom}–${ehTo}`}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              New ECB communications are written to sentiment_items (about 150–200 a year), scored by the frozen scorer.
+              Stored items are not changed. Each new row carries the reason tag backfill:ecb-history, so the batch can be
+              found and removed later. Keep this page open until it finishes.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={runEcbHistory}>Write</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

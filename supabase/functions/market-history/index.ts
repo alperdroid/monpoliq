@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-import { fetchCurve, CURVE_SERIES } from "../_shared/market-data.ts";
+import { fetchCurve, fetchSeries, CURVE_SERIES } from "../_shared/market-data.ts";
 
 // Daily published yields (FRED, ECB Data Portal) for change-based signals such as the
 // tone–pricing gap. Read-only; cached a few hours in analysis_cache.
@@ -12,6 +12,9 @@ const corsHeaders = {
 
 const CACHE_HOURS = 3;
 const DAYS = 800;   // about two years, so signals can be checked over several meeting cycles
+// The 2-year yield alone goes back further: the tone–yield lead–lag needs several years of weeks.
+const LONG_START = "2019-01-01";
+const TWO_YEAR = (bank: "FED" | "ECB") => CURVE_SERIES[bank].find(s => s.tenor === "2Y")!;
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -25,10 +28,14 @@ serve(async (req) => {
 
     const start = new Date(now.getTime() - DAYS * 86400000).toISOString().slice(0, 10);
     const fredKey = Deno.env.get("FRED_API_KEY") || undefined;
-    const [fed, ecb] = await Promise.all([fetchCurve("FED", start, fredKey), fetchCurve("ECB", start, fredKey)]);
+    const [fed, ecb, fedLong, ecbLong] = await Promise.all([
+      fetchCurve("FED", start, fredKey), fetchCurve("ECB", start, fredKey),
+      fetchSeries(TWO_YEAR("FED"), LONG_START, fredKey), fetchSeries(TWO_YEAR("ECB"), LONG_START, fredKey),
+    ]);
     const result = {
       fed: fed.history,
       ecb: ecb.history,
+      long2y: { FED: fedLong, ECB: ecbLong, from: LONG_START },
       sources: { FED: CURVE_SERIES.FED.map(s => `${s.tenor}: ${s.label}`), ECB: CURVE_SERIES.ECB.map(s => `${s.tenor}: ${s.label}`) },
       generated_at: now.toISOString(),
     };

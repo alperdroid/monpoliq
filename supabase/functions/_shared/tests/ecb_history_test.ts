@@ -1,0 +1,49 @@
+// Run: deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts
+import { parseEcbIndex, titleKey, decodeHtml, ecbIndexUrl, boardMemberOn, titleSpeaker, parseSpeechCsvLine, speechTitle, speechesOfYear } from '../ecb-history.ts';
+
+let pass = 0, total = 0;
+const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
+
+// Snippets as served by www.ecb.europa.eu index_include pages
+const speeches = `<dl><dt isoDate="2021-12-10"><div class="date">10 December 2021</div></dt><dd><div class="title"><a href="/press/key/date/2021/html/ecb.sp211210~09b6887f8b.en.html"  >Fabio Panetta:&nbsp;The present and future of money in the digital age</a></div><div class="subtitle">Lecture by Fabio Panetta</div><div class="ecb-langSelector"><span class="offeredLanguage"><a  class='arrow' lang="en" href="/press/key/date/2021/html/ecb.sp211210~09b6887f8b.en.html"><span class="ecb-full">English</span></a></span><div class="otherlang"><a lang="it" href="/press/key/date/2021/html/ecb.sp211210~09b6887f8b.it.html">IT</a></div></div></dd><dt isoDate="2021-12-08"><div class="date">8 December 2021</div></dt><dd><div class="title"><a href="/press/key/date/2021/html/ecb.sp211208_2~97c82f5cfb.en.html"  >Isabel Schnabel:&nbsp;Monetary policy and financial stability</a></div><div class='accordion'><div class="content-box"><dl><dt isoDate="2021-12-08"><div class="date">8 December 2021</div></dt><dd><div class="title"><a href="/press/key/date/2021/html/ecb.sp211208_2_annex~169af701b5.en.pdf?518c8300"  >Slides</a></div></dd></dl></div></div></dd><dt isoDate="2021-11-30"><div class="date">30 November 2021</div></dt><dd><div class="title"><a href="/press/key/date/2021/html/ecb.sp211130~1a2b3c4d5e.en.pdf"  >Christine Lagarde:&nbsp;Europe&#039;s recovery &amp; the road ahead</a></div></dd></dl>`;
+const sp = parseEcbIndex(speeches, 'speeches');
+check('speeches: three documents, annex slides left out', sp.length === 3 && !sp.some(e => /annex/.test(e.url)), JSON.stringify(sp.map(e => e.url.slice(-30))));
+check('speeches: oldest first, absolute URL, live source label', sp[0].date === '2021-11-30' && sp[0].url.startsWith('https://www.ecb.europa.eu/press/key/') && sp[0].source === 'ECB Press');
+check('speeches: title as in the RSS ("Speaker: Title"), entities decoded', sp[2].title === 'Fabio Panetta: The present and future of money in the digital age' && sp[0].title === "Christine Lagarde: Europe's recovery & the road ahead", sp[0].title);
+
+const statements = `<dt isoDate="2023-12-14"><div class="date">14 December 2023</div></dt><dd><div class="title"><a href="/press/press_conference/monetary-policy-statement/2023/html/ecb.is231214~df8627de60.en.html"  >Christine Lagarde, Luis de Guindos:&nbsp;Monetary policy statement (with Q&A)</a></div></dd><dt isoDate="2023-12-14"><div class="date">14 December 2023</div></dt><dd><div class="title"><a href="/press/pressconf/shared/pdf/ecb.ds231214~cbcff0882a.en.pdf"  >Combined monetary policy decisions and statement</a></div></dd><dt isoDate="2023-12-14"><div class="date">14 December 2023</div></dt><dd><div class="title"><a href="/press/pr/date/2023/html/ecb.mp231214~9846e62f62.en.html"  >Monetary policy decisions</a></div></dd>`;
+const st = parseEcbIndex(statements, 'statements');
+check('statements: only the ecb.is page, with the live title', st.length === 1 && st[0].title === 'ECB Monetary Policy Press Conference — 12/14/2023' && st[0].source === 'ECB Press Conf', JSON.stringify(st));
+const dec = parseEcbIndex(statements, 'decisions');
+check('decisions: the ecb.mp press release only, as a decision document', dec.length === 1 && dec[0].title === 'Monetary policy decisions' && dec[0].date === '2023-12-14' && dec[0].source === 'ECB Press');
+
+const accounts = `<dt isoDate="2019-11-21"><div class="date">21 November 2019</div></dt><dd><div class="title"><a href="/press/accounts/2019/html/ecb.mg191121~b1d36734d7.en.html"  >Account of the monetary policy meeting</a></div></dd>`;
+const ac = parseEcbIndex(accounts, 'accounts');
+check('accounts: live title and date from the document id', ac.length === 1 && ac[0].title === 'ECB Monetary Policy Account — 11/21/2019' && ac[0].date === '2019-11-21' && ac[0].source === 'ECB Monetary Policy Accounts');
+
+const interviews = `<dt isoDate="2019-12-16"><div class="date">16 December 2019</div></dt><dd><div class="title"><a href="/press/inter/date/2019/html/ecb.in191216_1~bb222205e4.en.html"  >Benoît Cœuré:&nbsp;Interview with Libération</a></div></dd>`;
+check('interviews: speaker and outlet', parseEcbIndex(interviews, 'interviews')[0]?.title === 'Benoît Cœuré: Interview with Libération');
+check('wrong kind finds nothing', parseEcbIndex(interviews, 'speeches').length === 0);
+
+check('title key ignores entities, punctuation and case', titleKey('Christine Lagarde: A warning from Europe&#039;s hot summer') === titleKey("christine lagarde  a warning from Europe’s hot summer"));
+check('decodeHtml strips tags and nbsp', decodeHtml('<b>A</b>&nbsp;&amp;&nbsp;B') === 'A & B');
+check('index URL', ecbIndexUrl('accounts', 2019) === 'https://www.ecb.europa.eu/press/accounts/2019/html/index_include.en.html');
+
+// Executive Board on the date
+check('board: Draghi in 2019, not after he left', boardMemberOn('Mario Draghi', '2019-10-24') === 'Mario Draghi' && boardMemberOn('Mario Draghi', '2019-11-05') === null);
+check('board: Panetta on the Board 2020–Oct 2023 only', boardMemberOn('Fabio Panetta', '2021-12-10') === 'Fabio Panetta' && boardMemberOn('Fabio Panetta', '2024-02-01') === null);
+check('board: Supervisory Board chair is not a rate-setter', boardMemberOn('Andrea Enria', '2021-05-01') === null && boardMemberOn('Claudia Buch', '2025-03-01') === null);
+check('board: accents and middle initials', boardMemberOn('Benoît Cœuré', '2019-12-16') === 'Benoît Cœuré' && boardMemberOn('Philip R. Lane', '2025-01-10') === 'Philip Lane');
+check('board: speaker part of a title only', titleSpeaker('Isabel Schnabel: Why Draghi was right') === 'Isabel Schnabel' && boardMemberOn(titleSpeaker('Isabel Schnabel: Why Draghi was right'), '2025-01-01') === 'Isabel Schnabel');
+
+// The ECB speeches dataset
+const row = parseSpeechCsvLine('2025-03-12|Christine Lagarde,Philip R. Lane|Inflation &amp; growth|Speech by Christine Lagarde|  SPEECH Inflation a|b remains  ');
+check('csv: fields, entities, a pipe inside the text kept', row?.date === '2025-03-12' && row.title === 'Inflation & growth' && row.contents === 'SPEECH Inflation a|b remains', JSON.stringify(row));
+check('csv: live title for several speakers', speechTitle(row!) === 'Christine Lagarde, Philip R. Lane: Inflation & growth' && speechTitle({ speakers: '', title: 'Panel' }) === 'Panel');
+check('csv: header and junk rows ignored', parseSpeechCsvLine('date|speakers|title|subtitle|contents') === null);
+const csv = 'date|speakers|title|subtitle|contents\n2026-01-05|A|t1|s|x\n2025-12-01|B|t2|s|y\r\n2025-02-01|C|t3|s|z\n2024-12-31|D|t4|s|w\n2024-01-01|E|t5|s|v\n';
+const stream = (text: string) => new ReadableStream<Uint8Array>({ start(c) { const b = new TextEncoder().encode(text); c.enqueue(b.slice(0, 37)); c.enqueue(b.slice(37)); c.close(); } });
+const y25 = await speechesOfYear(stream(csv), 2025);
+check('csv: one year from the stream, across chunk boundaries', y25.length === 2 && y25[0].title === 't2' && y25[1].contents === 'z', JSON.stringify(y25.map(s => s.title)));
+
+console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);
