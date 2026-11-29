@@ -36,6 +36,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Market rates come from _shared/market-data.ts only: FRED (DFF, DFEDTARU, DTB3, DTB6, DGS1, DGS2; API key, else the
   public fredgraph CSV) and the ECB Data Portal (€STR, DFR, AAA spot curve). ois-curve is built from it with no AI
   (market curve vs the model's next-meeting path). Never ask a model for rates or prices.
+  Browser fallback for the Edge Signals 2-year yields only (src/lib/market-history-client.ts), used when the
+  market-history function cannot be reached: US Treasury daily par yield curve (the DGS2 source) and the same ECB series.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): tone–pricing gap (index vs 2Y yield
   from market-history), swing-voter map, last word before the blackout, reaction elasticity, Fed→ECB lead-lag, all
   computed from frozen scores, the roster and the calendar. Document signals (statement changes and FOMC dissents,

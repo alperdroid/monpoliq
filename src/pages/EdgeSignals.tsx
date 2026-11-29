@@ -10,19 +10,23 @@ import { LastWordPanel } from '@/components/edge/LastWordPanel';
 import { ElasticityPanel } from '@/components/edge/ElasticityPanel';
 import { LeadLagPanel } from '@/components/edge/LeadLagPanel';
 import { TextSignalsPanel, fetchTextSignals } from '@/components/edge/TextSignalsPanel';
+import { fetchTwoYearYields } from '@/lib/market-history-client';
 
-interface MarketHistory { fed: Record<string, Obs[]>; ecb: Record<string, Obs[]>; generated_at: string; error?: string }
+interface MarketHistory { fed: Record<string, Obs[]>; ecb: Record<string, Obs[]>; generated_at: string; error?: string; direct?: boolean }
 
+/** The market-history function; if it cannot be reached, the same 2-year yields read straight from Treasury and the ECB. */
 async function fetchMarketHistory(): Promise<MarketHistory | null> {
   const { data, error } = await supabase.functions.invoke('market-history', { body: {} });
-  if (error || data?.error) return null;
-  return data as MarketHistory;
+  if (!error && !data?.error) return data as MarketHistory;
+  const y = await fetchTwoYearYields(addDays(iso(new Date()), -800));
+  if (!y.FED.length && !y.ECB.length) return null;
+  return { fed: { '2Y': y.FED }, ecb: { '2Y': y.ECB }, generated_at: new Date().toISOString(), direct: true };
 }
 
 const EdgeSignals = () => {
   const today = iso(new Date());
   const { data: allItems = [], isLoading } = useQuery({ queryKey: ['all-sentiment-items'], queryFn: () => getCachedSentimentItems() });
-  const { data: market } = useQuery({ queryKey: ['market-history'], queryFn: fetchMarketHistory, staleTime: 1000 * 60 * 60 });
+  const { data: market, isLoading: marketLoading } = useQuery({ queryKey: ['market-history'], queryFn: fetchMarketHistory, staleTime: 1000 * 60 * 60 });
   const items = allItems as unknown as Item[];
   const { data: textSignals } = useQuery({ queryKey: ['text-signals'], queryFn: fetchTextSignals, staleTime: 1000 * 60 * 30 });
   const lastFed = textSignals?.statements.filter(s => s.bank === 'FED').sort((a, b) => b.meeting.localeCompare(a.meeting))[0];
@@ -51,7 +55,8 @@ const EdgeSignals = () => {
 
       {isLoading ? <Skeleton className="h-64 w-full" /> : (
         <>
-          <TonePricingGapPanel index={daily} yields={yields} />
+          <TonePricingGapPanel index={daily} yields={yields} loading={marketLoading}
+            source={market ? (market.direct ? 'US Treasury daily yield curve (Fed) and ECB Data Portal AAA curve (ECB), read directly' : 'FRED DGS2 (Fed) and ECB Data Portal AAA curve (ECB)') : undefined} />
           <div className="grid lg:grid-cols-2 gap-4">
             <SwingVoterPanel items={items} asOf={today} fedDissent={fedDissent} />
             <LastWordPanel items={items} asOf={today} />

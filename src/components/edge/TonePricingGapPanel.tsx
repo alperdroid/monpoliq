@@ -6,9 +6,12 @@ import { cn } from '@/lib/utils';
 import { tonePricingGap, type IndexPoint, type Obs } from '@/lib/edge-signals';
 import { EdgeCard, signed, toneClass } from './EdgeCard';
 
-export function TonePricingGapPanel({ index, yields }: {
+export function TonePricingGapPanel({ index, yields, loading = false, source }: {
   index: Record<'FED' | 'ECB', IndexPoint[]>;
   yields: Record<'FED' | 'ECB', Obs[]> | null;
+  loading?: boolean;
+  /** Where the yields came from, shown under the chart. */
+  source?: string;
 }) {
   const [bank, setBank] = useState<'FED' | 'ECB'>('FED');
   const g = useMemo(() => (yields ? tonePricingGap(index[bank], yields[bank], 10) : null), [index, yields, bank]);
@@ -29,8 +32,10 @@ export function TonePricingGapPanel({ index, yields }: {
         </Tabs>
       }
     >
-      {!yields ? (
-        <p className="text-xs text-muted-foreground py-4 text-center">Market history unavailable.</p>
+      {loading ? (
+        <p className="text-xs text-muted-foreground py-4 text-center">Loading 2-year yields…</p>
+      ) : !yields ? (
+        <p className="text-xs text-muted-foreground py-4 text-center">Market history unavailable: neither the backend nor the Treasury / ECB sources answered.</p>
       ) : !g || !g.points.length ? (
         <p className="text-xs text-muted-foreground py-4 text-center">Not enough overlapping history yet.</p>
       ) : (
@@ -58,6 +63,7 @@ export function TonePricingGapPanel({ index, yields }: {
               </LineChart>
             </ResponsiveContainer>
           </div>
+          {source && <p className="text-[10px] text-muted-foreground">2-year yields: {source}</p>}
         </>
       )}
     </EdgeCard>
