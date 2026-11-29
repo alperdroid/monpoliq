@@ -8,7 +8,7 @@
 // Aggregation: dynamic time-decay × contextual document tier × surprise-weighted stats.
 
 import { weightedAggregate, blendedAggregate, documentTier } from '../_shared/scoring-weights.ts';
-import { applyConsensusSurprise } from '../_shared/consensus-surprise.ts';
+import { applyTrendSurprise, type SeriesPoint } from '../_shared/consensus-surprise.ts';
 import { partitionForScoring } from '../_shared/relevance-filter.ts';
 import { applySpeakerCalibration } from '../_shared/speaker-calibration.ts';
 import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-guidance.ts';
@@ -1472,6 +1472,22 @@ async function loadExistingStatItems(bank: string, sbUrl: string, sbKey: string)
 }
 
 // ── Load ALL existing items from DB for aggregation ──
+/** Stored statistical prints of a bank (date, metric, value), for the trend surprise. */
+async function loadSeriesHistory(bank: string, sbUrl: string, sbKey: string): Promise<SeriesPoint[]> {
+  try {
+    const out: SeriesPoint[] = [];
+    for (let from = 0; from < 10000; from += 1000) {
+      const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=item_date,stat_metric,stat_value&bank=eq.${bank}&is_statistical=eq.true&stat_value=not.is.null&order=item_date.asc&offset=${from}&limit=1000`,
+        { headers: { 'Authorization': `Bearer ${sbKey}`, 'apikey': sbKey } });
+      if (!r.ok) break;
+      const rows: SeriesPoint[] = await r.json();
+      out.push(...rows.map(x => ({ ...x, stat_value: x.stat_value == null ? null : Number(x.stat_value) })));
+      if (rows.length < 1000) break;
+    }
+    return out;
+  } catch { return []; }
+}
+
 async function loadAllItemsForAggregation(bank: string, sbUrl: string, sbKey: string): Promise<It[]> {
   try {
     const resp = await fetch(
@@ -2988,8 +3004,8 @@ Deno.serve(async (req) => {
 
       const fi: It[] = [];
       if (fr.status === 'fulfilled') fi.push(...fr.value);
-      // Re-score macro prints as standardized surprises vs market consensus
-      if (aiKey && fi.length) await applyConsensusSurprise(fi, aiKey);
+      // Re-score macro prints as standardized surprises vs their own series' trend (no AI)
+      if (fi.length) applyTrendSurprise(fi, await loadSeriesHistory('FED', sbUrl, sbKey));
 
 
       // Combine all communication sources
@@ -3153,7 +3169,7 @@ Deno.serve(async (req) => {
       const ei: It[] = [];
       if (st.status === 'fulfilled') ei.push(...st.value);
       // Re-score macro prints as standardized surprises vs market consensus
-      if (aiKey && ei.length) await applyConsensusSurprise(ei, aiKey);
+      if (ei.length) applyTrendSurprise(ei, await loadSeriesHistory('ECB', sbUrl, sbKey));
 
 
       const allRawComms: RawComm[] = rawComms.status === 'fulfilled' ? rawComms.value : [];

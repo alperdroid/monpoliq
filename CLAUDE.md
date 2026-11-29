@@ -44,6 +44,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
+- Statistical surprise (_shared/consensus-surprise.ts, applyTrendSurprise): each print vs the previous print of
+  its own series, scaled by that series' recent release-to-release changes; no AI. Blend 0.35 level + 0.65 surprise.
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
   skipped by the frozen backfill, are not speaker-calibrated and do not count in speaker baselines.
 - Do not change weights, tiers, decay, the 10% speaker cap or the policy anchor
@@ -84,3 +86,4 @@ deno run --allow-read supabase/functions/_shared/tests/bundesbank_test.ts       
 deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      (12/12)
 deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     (13/13)
 deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)
+deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (7/7)
