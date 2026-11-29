@@ -2,7 +2,7 @@
 // Data surprise: how far the latest releases came in above or below their own recent trend.
 // Its own signal, not part of the published index (which reads each release's level). Each economic
 // series counts once, at its latest print in the window, weighted by importance, as in the index's
-// data channel (MARKET_SERIES, the curve spread, left out). The expectation is the series' previous print and sigma its usual release-to-release
+// data channel. The expectation is the series' previous print and sigma its usual release-to-release
 // change (surpriseOf, shared with the backend). No AI.
 // ─────────────────────────────────────────────────────────────────────────────
 

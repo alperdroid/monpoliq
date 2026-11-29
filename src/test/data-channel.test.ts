@@ -8,12 +8,11 @@ const stat = (date: string, metric: string, score: number, w = 3, extra: Partial
 });
 
 describe('data channel', () => {
-  it('leaves the curve spread out and keeps the 5-year breakeven, once', () => {
-    const items = [stat('2026-11-23', '5Y Breakeven Inflation', 0.3, 2), stat('2026-11-24', '5Y Breakeven Inflation', -0.2, 2),
-      stat('2026-11-24', '10Y-2Y Spread', 0.1, 1), stat('2026-11-10', 'CPI YoY', 0.9)];
+  it('leaves market prices out', () => {
+    const items = [stat('2026-11-24', '5Y Breakeven Inflation', -0.9, 2), stat('2026-11-24', '10Y-2Y Spread', 0.1, 1), stat('2026-11-10', 'CPI YoY', 0.9)];
     const a = statsAggregate(items, 'FED', NOW);
-    expect(a.n).toBe(2);
-    expect(a.avg).toBeCloseTo((0.9 * 1.5 + -0.2 * 1) / 2.5, 3);
+    expect(a.n).toBe(1);
+    expect(a.avg).toBe(0.9);
   });
 
   it('counts each series once, at its latest print', () => {
@@ -38,7 +37,7 @@ describe('data channel', () => {
   it('is what the published index uses for its data channel', () => {
     const items = [
       stat('2026-11-10', 'CPI YoY', 0.97), stat('2026-10-14', 'CPI YoY', 0.5),
-      ...Array.from({ length: 9 }, (_, i) => stat(`2026-11-${String(10 + i).padStart(2, '0')}`, '10Y-2Y Spread', -0.3, 1)),
+      ...Array.from({ length: 9 }, (_, i) => stat(`2026-11-${String(10 + i).padStart(2, '0')}`, '5Y Breakeven Inflation', -0.3, 2)),
     ];
     const idx = publishedIndex(items, 'FED', NOW);
     expect(idx.stats.n).toBe(1);
