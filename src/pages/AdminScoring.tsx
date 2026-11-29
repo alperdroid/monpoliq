@@ -102,6 +102,19 @@ export default function AdminScoring() {
   const [bbConfirm, setBbConfirm] = useState(false);
   const [bbBusy, setBbBusy] = useState(false);
   const [bbErr, setBbErr] = useState<string | null>(null);
+  // FOMC dissent history rebuilt from the statements
+  const [dsApply, setDsApply] = useState(false);
+  const [dsConfirm, setDsConfirm] = useState(false);
+  const [dsBusy, setDsBusy] = useState(false);
+  const [dsResult, setDsResult] = useState<Record<string, unknown> | null>(null);
+  const [dsErr, setDsErr] = useState<string | null>(null);
+  const runDissents = async () => {
+    setDsConfirm(false); setDsBusy(true); setDsErr(null); setDsResult(null);
+    const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'rebuild-dissents', apply: dsApply } });
+    if (error || data?.error) setDsErr(String(data?.error || error?.message));
+    setDsResult(data ?? null);
+    setDsBusy(false);
+  };
   const runBundesbank = async () => {
     setBbConfirm(false); setBbBusy(true); setBbErr(null); setBbRows([]);
     const acc: BbRow[] = [];
@@ -367,6 +380,39 @@ export default function AdminScoring() {
         {bbErr && <p className="text-xs text-destructive">{bbErr}</p>}
       </section>
 
+      {/* FOMC dissent history from the statements */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">FOMC dissent history: rebuild from the statements</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          Reads every FOMC statement since 2015 on federalreserve.gov and lists who voted against and what they preferred
+          (hawkish or dovish relative to the decision). Unchecked: compares with the stored table and changes nothing.
+          Checked: replaces the Fed rows of dissent_history with the statements&rsquo; record; the old rows come back in the result as a backup.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={dsApply} disabled={dsBusy} onCheckedChange={v => setDsApply(v === true)} />
+            Apply (replace the Fed rows)
+          </label>
+          <Button size="sm" disabled={dsBusy} onClick={() => (dsApply ? setDsConfirm(true) : runDissents())}>
+            {dsBusy ? 'Reading statements…' : 'Run'}
+          </Button>
+        </div>
+        {dsResult && (
+          <div className="space-y-2 text-xs">
+            <p className="font-mono">
+              statements {String(dsResult.statements ?? '—')} · dissents {String(dsResult.dissents ?? '—')}
+              {dsResult.apply ? ` · inserted ${String(dsResult.inserted ?? 0)}` : ' · dry run'}
+            </p>
+            {Array.isArray(dsResult.not_in_statements) && <p><span className="text-destructive">In the table, not in the statements:</span> {(dsResult.not_in_statements as string[]).join('; ') || 'none'}</p>}
+            {Array.isArray(dsResult.missing_from_table) && <p><span className="text-primary">In the statements, missing from the table:</span> {(dsResult.missing_from_table as string[]).join('; ') || 'none'}</p>}
+            <p className="text-[11px] text-muted-foreground">Full result (copy and paste this back):</p>
+            <textarea readOnly className="w-full h-32 text-[11px] font-mono rounded border border-border bg-background p-2"
+              value={JSON.stringify(dsResult, null, 1)} onFocus={e => e.currentTarget.select()} />
+          </div>
+        )}
+        {dsErr && <p className="text-xs text-destructive">{dsErr}</p>}
+      </section>
+
       {/* Regional Fed presidents' speeches: preview */}
       <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold">Regional Fed presidents&rsquo; speeches (preview)</h2>
@@ -574,6 +620,22 @@ export default function AdminScoring() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={runBackfill}>{apply ? 'Overwrite' : 'Run'}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={dsConfirm} onOpenChange={setDsConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace the Fed dissent history?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The Fed rows of dissent_history are deleted and replaced with the dissents listed in the FOMC statements.
+              The old rows are returned in the result: copy them before leaving the page if you want to keep them.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={runDissents}>Replace</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

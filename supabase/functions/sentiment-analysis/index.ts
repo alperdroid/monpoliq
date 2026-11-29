@@ -15,7 +15,7 @@ import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-g
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
 import { aiChatCompletions } from '../_shared/ai.ts';
 import {
-  statementDelta, fomcVote, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
+  statementDelta, fomcVote, fomcDissents, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
   BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
 } from '../_shared/text-signals.ts';
 import { BIS_FEED, parseBisRss, classifyMember, monpoliqTitle } from '../_shared/member-sources.ts';
@@ -2362,6 +2362,60 @@ async function computeTextSignals(sbUrl: string, sbKey: string): Promise<Record<
   return { statements: statements.length, pressers: pressers.length, minutes_vs_presser: minutesVsPresser.length, beige_book_editions: editions };
 }
 
+// ── FOMC dissent history from the statements themselves ──
+// Every FOMC statement since 2015 lists who voted against and what they preferred. The dissent_history
+// table had been entered by hand and was about half wrong; this rebuilds the FED rows from the
+// statements. Dry run by default; apply replaces the FED rows and returns the old ones as a backup.
+async function rebuildDissents(sbUrl: string, sbKey: string, apply: boolean, fromYear = 2015): Promise<Record<string, unknown>> {
+  const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
+  const strip = (h: string) => h.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+  const dates = new Set<string>();
+  const thisYear = new Date().getUTCFullYear();
+  for (let y = fromYear; y <= thisYear; y++) {
+    const r = await sf(`https://www.federalreserve.gov/monetarypolicy/fomchistorical${y}.htm`, 15000);
+    if (r && r.ok) for (const m of (await r.text()).matchAll(/monetary(\d{8})a\.htm/g)) dates.add(m[1]);
+  }
+  const cal = await sf('https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm', 15000);
+  if (cal && cal.ok) for (const m of (await cal.text()).matchAll(/monetary(\d{8})a\.htm/g)) if (+m[1].slice(0, 4) >= fromYear) dates.add(m[1]);
+
+  const rows: Record<string, unknown>[] = [];
+  const undirected: Record<string, unknown>[] = [];
+  const unreadable: string[] = [];
+  for (const d of [...dates].sort()) {
+    const url = `https://www.federalreserve.gov/newsevents/pressreleases/monetary${d}a.htm`;
+    const r = await sf(url, 15000);
+    if (!r || !r.ok) { unreadable.push(d); continue; }
+    const { action, dissents } = fomcDissents(strip(await r.text()));
+    const date = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`;
+    for (const x of dissents) {
+      const row = { bank: 'FED', meeting_date: date, member_name: x.name, dissent_direction: x.direction,
+        preferred_action: x.preferred, committee_action: action, notes: `${x.note ?? ''} (${url})`.trim() };
+      if (x.direction) rows.push(row); else undirected.push(row);
+    }
+  }
+
+  const cur = await fetch(`${sbUrl}/rest/v1/dissent_history?select=*&bank=eq.FED&order=meeting_date.asc`, { headers: hd });
+  const stored: Record<string, any>[] = cur.ok ? await cur.json() : [];
+  const key = (x: Record<string, any>) => `${x.meeting_date}|${String(x.member_name).toLowerCase()}`;
+  const fresh = new Set(rows.map(key)), old = new Set(stored.map(key));
+  const report = {
+    statements: dates.size, dissents: rows.length,
+    not_in_statements: stored.filter(x => !fresh.has(key(x))).map(x => `${x.meeting_date} ${x.member_name}`),
+    missing_from_table: rows.filter(x => !old.has(key(x))).map(x => `${x.meeting_date} ${x.member_name}`),
+    no_direction_not_stored: undirected.map(x => `${x.meeting_date} ${x.member_name}: ${String(x.notes).slice(0, 120)}`),
+    unreadable,
+  };
+  if (!apply) return { apply: false, ...report, rows };
+  if (!rows.length || dates.size < 20) return { apply: false, error: 'too few statements read; nothing changed', ...report };
+  const del = await fetch(`${sbUrl}/rest/v1/dissent_history?bank=eq.FED`, { method: 'DELETE', headers: { ...hd, 'Prefer': 'return=minimal' } });
+  if (!del.ok) return { apply: false, error: `delete failed: ${del.status}`, ...report };
+  const ins = await fetch(`${sbUrl}/rest/v1/dissent_history`, {
+    method: 'POST', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }, body: JSON.stringify(rows),
+  });
+  return { apply: true, inserted: ins.ok ? rows.length : 0, insert_status: ins.status, ...report, backup_of_replaced_rows: stored };
+}
+
 // ── Frozen-scorer backfill ──
 // Re-reads stored communications and scores them with the frozen scorer, with no
 // Gemini calls. apply=false (default) only writes the result into
@@ -2898,7 +2952,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -2907,6 +2961,12 @@ Deno.serve(async (req) => {
     }
     // Edge Signals text signals (statements, press conferences, minutes, Beige Book): computed and stored.
     //   { "mode": "text-signals" }
+    //   { "mode": "rebuild-dissents", "apply": false }   (FOMC dissents from the statements; dry run by default)
+    if (body.mode === 'rebuild-dissents') {
+      return new Response(JSON.stringify({ mode: 'rebuild-dissents', run_id: run.run_id, ...(await rebuildDissents(sbUrl, sbKey, body.apply === true)) }), {
+        headers: { ...CH, 'Content-Type': 'application/json' },
+      });
+    }
     if (body.mode === 'text-signals') {
       return new Response(JSON.stringify({ mode: 'text-signals', run_id: run.run_id, result: await computeTextSignals(sbUrl, sbKey) }), {
         headers: { ...CH, 'Content-Type': 'application/json' },

@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts
-import { statementDelta, fomcVote, splitFedPresser, splitEcbPresser, scorePresser, beigeBookText, sentenceKey } from '../text-signals.ts';
+import { statementDelta, fomcVote, fomcDissents, splitFedPresser, splitEcbPresser, scorePresser, beigeBookText, sentenceKey } from '../text-signals.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -14,8 +14,16 @@ check('delta: wording change found', d.added.some(s => /strong pace/.test(s)) &&
 check('sentence key ignores case, spacing and quote style', sentenceKey('Today’s  Policy action .') === sentenceKey("today's policy action."));
 
 const v = fomcVote(cur + ' The Committee approved the statement by a 10 – 2 vote.');
-check('vote: tally, dissenters with initials, preference', v?.for === 10 && v?.against === 2 && v?.dissenters === 'Lisa D. Cook and Beth M. Hammack' && v?.preferred === 'hike', JSON.stringify(v));
+check('vote: tally, dissenters with initials, preference', v?.for === 10 && v?.against === 2 && v?.dissenters === 'Lisa Cook, Beth Hammack' && v?.preferred === 'hike', JSON.stringify(v));
 check('vote: none in a statement without a vote', fomcVote('Inflation remains elevated.') === null);
+const dec = fomcDissents('The Committee decided to lower the target range for the federal funds rate by 1/4 percentage point. Voting against this action were Stephen I. Miran, who preferred to lower the target range for the federal funds rate by 1/2 percentage point at this meeting; and Austan D. Goolsbee and Jeffrey R. Schmid, who preferred no change to the target range for the federal funds rate at this meeting. For media inquiries, call.');
+check('dissents: two groups, opposite directions', dec.action === 'cut' && dec.dissents.length === 3
+  && dec.dissents[0].name === 'Stephen Miran' && dec.dissents[0].preferred === 'larger cut' && dec.dissents[0].direction === 'dovish'
+  && dec.dissents[2].name === 'Jeffrey Schmid' && dec.dissents[2].preferred === 'hold' && dec.dissents[2].direction === 'hawkish', JSON.stringify(dec));
+const old = fomcDissents('the Committee decided to maintain the target range. Voting against the action was Esther L. George, who preferred at this meeting to raise the target range for the federal funds rate to 3/4 to 1 percent.');
+const sep20 = fomcDissents('the Committee decided to keep the target range. Voting against the action were Robert S. Kaplan, who expects that it will be appropriate to maintain the current target range until the Committee is confident, but prefers that the Committee retain greater policy rate flexibility beyond that point; and Neel Kashkari, who prefers that the Committee indicate that it expects to maintain the current target range until core inflation has reached 2 percent on a sustained basis.');
+check('dissents: wording-only directions (Sep 2020)', sep20.dissents.length === 2 && sep20.dissents[0].direction === 'hawkish' && sep20.dissents[1].direction === 'dovish', JSON.stringify(sep20.dissents.map(d => d.direction)));
+check('dissents: older wording', old.dissents.length === 1 && old.dissents[0].name === 'Esther George' && old.dissents[0].direction === 'hawkish');
 
 const fedText = 'Transcript of Chairman Warsh’s Press Conference CHAIRMAN WARSH. Good day. Inflation remains too high and we decided to maintain rates. MICHELLE SMITH. Colby. COLBY SMITH. Thank you. Will you hike in December? CHAIRMAN WARSH. We are prepared to raise rates further if inflation does not come down. MICHELLE SMITH. Steve. STEVE LIESMAN. Mr. Chairman, two questions. CHAIRMAN WARSH. Policy is well positioned.';
 const fs = splitFedPresser(fedText);

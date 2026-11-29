@@ -54,16 +54,118 @@ export interface FomcVote { for: number | null; against: number | null; dissente
 export function fomcVote(text: string): FomcVote | null {
   const t = text.replace(/\s+/g, ' ');
   const tally = t.match(/by a (\d+)\s*[–-]\s*(\d+) vote/i);
-  const against = t.match(/Voting against (?:this|the) (?:monetary policy )?action (?:was|were) (.{3,200}?)(?:, who\b|(?<!\b[A-Z])\.\s+(?=[A-Z][a-z]{2,}\s)|$)/i);
-  const pref = t.match(/who preferred to (raise|lower|maintain|keep)/i);
+  const { dissents } = fomcDissents(t);
   const unanimousList = /Voting for (?:this|the) (?:monetary policy )?action were/i.test(t);
-  if (!tally && !against && !unanimousList) return null;
+  if (!tally && !dissents.length && !unanimousList) return null;
+  const dirs = new Set(dissents.map(d => d.direction));
   return {
     for: tally ? +tally[1] : null,
-    against: tally ? +tally[2] : against ? null : 0,
-    dissenters: against ? against[1].trim() : null,
-    preferred: pref ? (/raise/i.test(pref[1]) ? 'hike' : /lower/i.test(pref[1]) ? 'cut' : null) : null,
+    against: tally ? +tally[2] : dissents.length,
+    dissenters: dissents.length ? dissents.map(d => d.name).join(', ') : null,
+    // one direction for the whole dissent: hawkish dissents → 'hike', dovish → 'cut', mixed → null
+    preferred: dirs.size === 1 ? (dirs.has('hawkish') ? 'hike' : dirs.has('dovish') ? 'cut' : null) : null,
   };
+}
+
+/** One dissent in an FOMC vote, classified against the committee's action. */
+export interface FomcDissent {
+  name: string;                 // middle initials removed: "Stephen Miran"
+  preferred: 'hike' | 'cut' | 'hold' | 'larger hike' | 'smaller hike' | 'larger cut' | 'smaller cut' | 'other';
+  direction: 'hawkish' | 'dovish' | null;
+  /** What they preferred, as worded in the statement. */
+  note?: string;
+}
+
+const cleanName = (n: string) => n.replace(/\b[A-Z]\.\s*/g, '').replace(/\s+/g, ' ').replace(/^(?:and|,)\s+/i, '').replace(/[,;:]+$/, '').trim();
+
+/** "3-3/4" / "3‑1/2" / "1/4" / "2" → number. */
+export function parseRate(x: string): number | null {
+  const m = x.trim().match(/^(\d+)?(?:[-‑\s]?(\d)\/(\d))?$/);
+  if (!m || (!m[1] && !m[2])) return null;
+  return (m[1] ? +m[1] : 0) + (m[2] ? +m[2] / +m[3] : 0);
+}
+const RATE = String.raw`(\d+(?:[-‑]\d\/\d)?|\d\/\d)`;
+/** Upper bound of a target range quoted in text: "to 3-3/4 to 4 percent", "at 1-3/4 percent to 2 percent". */
+function rangeUpper(text: string): number | null {
+  const m = text.match(new RegExp(`(?:to|at) ${RATE}(?: percent)? to ${RATE} percent`));
+  return m ? parseRate(m[2]) : null;
+}
+/** Size of a move quoted as "by 1/4 percentage point" / "by 50 basis points" (in percentage points). */
+function moveSize(text: string): number | null {
+  const m = text.match(new RegExp(`by ${RATE} percentage point`)) ?? null;
+  if (m) return parseRate(m[1]);
+  const b = text.match(/by (\d+) basis points/);
+  return b ? +b[1] / 100 : null;
+}
+
+/** The committee's action in a statement: raise / lower / maintain the target range. */
+export function fomcAction(text: string): 'hike' | 'cut' | 'hold' | null {
+  const t = text.replace(/\s+/g, ' ');
+  if (/decided (?:today )?to (?:raise|increase) the target range/i.test(t)) return 'hike';
+  if (/decided (?:today )?to (?:lower|reduce|cut) the target range/i.test(t)) return 'cut';
+  if (/decided (?:today )?to (?:maintain|keep|leave) the target range/i.test(t)) return 'hold';
+  if (/reaffirmed its view that the current \S+ to \S+ percent target range for the federal funds rate (?:remains|is) appropriate/i.test(t)) return 'hold';
+  return null;
+}
+
+const ACTION_SENTENCE = /decided (?:today )?to (?:raise|increase|lower|reduce|cut|maintain|keep|leave) the target range[^.]*/i;   // to the end of the sentence
+const GROUP = /,\s*(?:who|each of whom|both of whom)\s/g;
+
+/** Start of the name list that ends at `end`: read back over capitalised names, initials, commas and "and". */
+function namesStart(text: string, end: number): number {
+  const re = /(?:^|\s)(\S+)\s*$/;
+  let pos = end;
+  for (;;) {
+    const m = text.slice(0, pos).match(re);
+    if (!m) return pos;
+    const tok = m[1].replace(/^[;:]/, '');
+    if (!/^(?:[A-Z][A-Za-z’'-]+|[A-Z]\.|and|Jr\.),?$/.test(tok) || /^(?:Voting|For|The)$/.test(tok)) return pos;
+    pos = pos - m[0].length;
+  }
+}
+
+/** Each dissenter and what they preferred, from "Voting against this action were A, who preferred …; and B and C, who …". */
+export function fomcDissents(text: string): { action: 'hike' | 'cut' | 'hold' | null; dissents: FomcDissent[] } {
+  const t = text.replace(/\s+/g, ' ');
+  const action = fomcAction(t);
+  const actionText = t.match(ACTION_SENTENCE)?.[0] ?? '';
+  const m = t.match(/Voting against (?:this|the) (?:monetary policy )?action (?:was|were):? (.+?)(?:\. (?:For media|Implementation Note|Last Update|Voting for|The Board|In a related)|$)/i);
+  if (!m) return { action, dissents: [] };
+  const body = m[1];
+  const marks = [...body.matchAll(GROUP)];
+  const dissents: FomcDissent[] = [];
+  marks.forEach((mk, k) => {
+    const end = mk.index!;
+    const start = k === 0 ? 0 : namesStart(body, end);
+    const prefEnd = k + 1 < marks.length ? namesStart(body, marks[k + 1].index!) : body.length;
+    const names = body.slice(start, end).split(/,\s*(?:and\s+)?|\s+and\s+/).map(cleanName).filter(n => /^[A-Z][a-z]/.test(n) && n.split(' ').length >= 2);
+    const pref = body.slice(end + mk[0].length, prefEnd);
+    const p = pref.toLowerCase();
+    const raise = /(?:preferred|favored)[^.;]*?to (?:raise|increase)/.test(p);
+    const lower = /(?:preferred|favored)[^.;]*?to (?:lower|reduce)/.test(p);
+    const hold = /(?:preferred|favored)[^.;]*?to (?:maintain|keep|leave)|preferred no change/.test(p);
+    let preferred: FomcDissent['preferred'] = 'other';
+    let direction: FomcDissent['direction'] = null;
+    // compare the size of the move: "by X percentage point" or the quoted target range
+    const cmp = (() => {
+      const a = moveSize(pref), b = moveSize(actionText);
+      if (a != null && b != null) return a > b ? 1 : a < b ? -1 : 0;
+      const ra = rangeUpper(pref), rb = rangeUpper(actionText);
+      if (ra != null && rb != null) return action === 'cut' ? (ra < rb ? 1 : ra > rb ? -1 : 0) : (ra > rb ? 1 : ra < rb ? -1 : 0);
+      return null;   // 1: dissenter wanted a bigger move than the committee, -1: smaller
+    })();
+    if (raise) preferred = action === 'hike' ? (cmp === 1 ? 'larger hike' : cmp === -1 ? 'smaller hike' : 'hike') : 'hike';
+    else if (lower) preferred = action === 'cut' ? (cmp === 1 ? 'larger cut' : cmp === -1 ? 'smaller cut' : 'cut') : 'cut';
+    else if (hold) preferred = 'hold';
+    if (preferred === 'hike' || preferred === 'larger hike' || preferred === 'smaller cut' || (preferred === 'hold' && action === 'cut')) direction = 'hawkish';
+    else if (preferred === 'cut' || preferred === 'larger cut' || preferred === 'smaller hike' || (preferred === 'hold' && action === 'hike')) direction = 'dovish';
+    // wording-only dissents
+    else if (/did not support (?:the )?inclusion of an easing bias|tighter|remov(?:e|al of) the easing|retain greater policy rate flexibility|continue the current pace of decline in securities holdings/.test(p)) direction = 'hawkish';
+    else if (/maintain the current target range until core inflation has reached|stronger (?:forward )?guidance|slow(?:er)? the pace of (?:balance sheet )?runoff/.test(p)) direction = 'dovish';
+    if (preferred === 'cut' && action === 'cut' && cmp == null) direction = null;   // size unknown: no direction
+    for (const name of names) dissents.push({ name, preferred, direction, note: pref.trim().slice(0, 220) });
+  });
+  return { action, dissents };
 }
 
 // ── 5. Press conference: prepared remarks vs answers ──
