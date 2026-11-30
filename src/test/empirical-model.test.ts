@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
-  fitLogit, predictLogit, fitDecisionModel, predictDecision, walkForward, meetingFeatures, ratesCover, featuresUsed, policyLevel,
-  rateActions, chooseHalfLife, inputsAt, ANCHOR_HALF_LIVES, PUBLISHED_HALF_LIFE, type MeetingRow,
+  fitLogit, predictLogit, fitDecisionModel, predictDecision, walkForward, meetingInputs, ratesCover, policyLevel,
+  ourRow, marketRow, disagreements, fittedOutlook, type MeetingRow,
 } from '@/lib/empirical-model';
+import { publishedIndex } from '@/lib/scoring-weights';
 import { CENTRAL_BANK_MEETINGS, DECISION_HISTORY, POLICY_CALENDAR, policyRateOn } from '@/data/meeting-schedule';
 import { currentPolicyRate, ANCHOR_PARAMS as BACKEND_ANCHOR } from '../../supabase/functions/_shared/scoring-weights';
 import { ANCHOR_PARAMS } from '@/lib/scoring-weights';
@@ -59,22 +60,46 @@ describe('decision model', () => {
 describe('meeting inputs', () => {
   const series = (start: string, value: number) => [{ date: start, value }, { date: '2026-11-25', value: value + 0.5 }];
   const rates = { FED: series('2016-10-03', 1), ECB: series('2016-10-03', -0.5) };
+  const items = [
+    { bank: 'FED', source: 'Fed Speech', title: 'Waller, Outlook', item_date: '2026-10-20', is_statistical: false, net_score: 0.4 },
+    { bank: 'FED', source: 'Fed Speech', title: 'Barr, Outlook', item_date: '2026-10-29', is_statistical: false, net_score: -0.9 },   // after the day before
+  ];
 
-  it('reads the 6-month rate against the policy rate the day before, and the last move from the calendar', () => {
-    const x = meetingFeatures([], 'FED', { date: '2026-10-28', bps: 0 }, rates).x;
-    expect(x).toHaveLength(5);
-    expect(x[3]).toBe(1);                                                  // Sep 2026 was a hike
-    // the last print on or before the day before (here the 2016 value) minus the target-range midpoint
-    expect(x[4]).toBeCloseTo(1 - policyLevel('FED', '2026-10-27'), 6);
-    expect(meetingFeatures([], 'ECB', { date: '2025-03-06', bps: -25 }, rates).x[3]).toBe(-1);   // Jan 2025 cut
+  it('reads the published index, the last move and the 6-month rate as known the day before', () => {
+    const m = meetingInputs(items as never, 'FED', { date: '2026-10-28', bps: 0 }, rates);
+    expect(m.lastMove).toBe(1);                                                    // Sep 2026 was a hike
+    expect(m.headline).toBe(publishedIndex([items[0]] as never, 'FED', new Date('2026-10-27T23:59:59Z')).avg);
+    expect(m.shortRate).toBeCloseTo(1 - policyLevel('FED', '2026-10-27'), 6);     // last print on or before the day before
+    expect(ourRow(m).x).toEqual([1, m.headline]);
+    expect(marketRow(m).x).toEqual([m.shortRate]);
+    expect(meetingInputs([], 'ECB', { date: '2025-03-06', bps: -25 }).lastMove).toBe(-1);   // Jan 2025 cut
   });
 
-  it('runs without the market input when the rates do not cover the history', () => {
+  it('runs without the market model when the rates do not cover the history', () => {
     expect(ratesCover(rates)).toBe(true);
     expect(ratesCover({ FED: series('2024-01-02', 4), ECB: rates.ECB })).toBe(false);
     expect(ratesCover(null)).toBe(false);
-    expect(featuresUsed(null)).not.toContain('shortRate');
-    expect(meetingFeatures([], 'FED', { date: '2026-10-28', bps: 0 }, null).x).toHaveLength(4);
+    expect(meetingInputs([], 'FED', { date: '2026-10-28', bps: 0 }, null).shortRate).toBeNull();
+    const o = fittedOutlook([], null, '2026-11-30');
+    expect(o.market).toBeNull();
+    expect(o.disagreement).toBeNull();
+    expect(o.ours.next.map(n => n.bank)).toEqual(['FED', 'ECB']);
+  });
+});
+
+describe('disagreements', () => {
+  const ev = (calls: [string, 'hike' | 'hold' | 'cut', 'hike' | 'hold' | 'cut'][]) => ({
+    from: null, n: calls.length, moves: 0, movesCalled: 0, brier: null, brierHold: null, hitRate: null,
+    rows: calls.map(([date, call, outcome]) => ({ bank: 'FED', date, outcome, brier: 0, hit: call === outcome,
+      probs: { hike: call === 'hike' ? 0.8 : 0.1, hold: call === 'hold' ? 0.8 : 0.1, cut: call === 'cut' ? 0.8 : 0.1 } })),
+  });
+  it('counts the meetings where the most likely outcomes differ, and who was right', () => {
+    const ours = ev([['2026-01-01', 'hold', 'hold'], ['2026-02-01', 'hold', 'hike'], ['2026-03-01', 'cut', 'cut']]);
+    const market = ev([['2026-01-01', 'hold', 'hold'], ['2026-02-01', 'hike', 'hike'], ['2026-03-01', 'hold', 'cut']]);
+    const d = disagreements(ours, market);
+    expect(d.n).toBe(2);
+    expect(d.oursRight).toBe(1);
+    expect(d.marketRight).toBe(1);
   });
 });
 
@@ -97,30 +122,6 @@ describe('decision history', () => {
     expect(policyRateOn('FED', '2023-07-26')).toBe(5.5);
     expect(policyRateOn('ECB', '2023-09-14')).toBe(4);
     expect(policyRateOn('FED', '2020-03-15')).toBe(0.25);
-  });
-});
-
-describe('rate-action half-life', () => {
-  it('reads recent decisions with the anchor formula at any half-life', () => {
-    // Fed hiked 25bp on 2026-09-16; 60 days later a 60-day half-life halves it, a 120-day one does not
-    expect(rateActions('FED', '2026-11-15', 60)).toBeCloseTo(0.45 * 0.5, 2);
-    expect(rateActions('FED', '2026-11-15', 120)).toBeCloseTo(0.45 * Math.pow(0.5, 0.5), 2);
-    expect(rateActions('ECB', '2022-12-31', 60)).toBe(0.7);   // the 2022 hikes hit the clamp
-  });
-
-  it('picks the half-life whose input carries the signal, from the given meetings only', () => {
-    const rows: MeetingRow[] = Array.from({ length: 40 }, (_, i) => {
-      const signal = Math.sin(i * 1.7);
-      return {
-        bank: 'FED', date: `2020-${String((i % 12) + 1).padStart(2, '0')}-${String(1 + Math.floor(i / 12)).padStart(2, '0')}`,
-        x: [0, 0, 0, 0], outcome: signal > 0.5 ? 'hike' : signal < -0.5 ? 'cut' : 'hold',
-        // only the 90-day candidate follows the outcome (not the published 60, so a default cannot pass)
-        anchors: Object.fromEntries(ANCHOR_HALF_LIVES.map(h => [h, h === 90 ? signal : Math.cos(i * 0.9 + h)])),
-      };
-    });
-    expect(chooseHalfLife(rows)).toBe(90);
-    expect(inputsAt(rows[0], 90)[1]).toBe(rows[0].anchors![90]);
-    expect(chooseHalfLife(rows.map(({ anchors: _a, ...r }) => r))).toBe(PUBLISHED_HALF_LIFE);
   });
 });
 

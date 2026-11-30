@@ -59,15 +59,59 @@ export function fomcDatesFrom(html: string): string[] {
   return [...new Set([...html.matchAll(/monetary(\d{8})a\.htm/g)].map(m => m[1]))].sort();
 }
 
-/** The documents the live scrapers read for one FOMC meeting, with their live titles and sources. */
-export function fomcMeetingDocs(d8: string): FedEntry[] {
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const shiftDays = (isoDate: string, n: number) => new Date(new Date(isoDate + 'T00:00:00Z').getTime() + n * 86400000).toISOString().slice(0, 10);
+const daysFrom = (a: string, b: string) => Math.round((new Date(b + 'T00:00:00Z').getTime() - new Date(a + 'T00:00:00Z').getTime()) / 86400000);
+
+/**
+ * Minutes release dates by meeting (YYYYMMDD → YYYY-MM-DD), as the calendar pages state them: after the
+ * link on fomccalendars.htm ("HTML (Released February 18, 2026)"), before it on the historical pages
+ * ("Minutes (Released February 20, 2019):"). The nearest statement within 400 characters that falls
+ * 7–45 days after the meeting, so a neighbouring meeting's date is never taken.
+ */
+export function minutesReleaseDates(html: string): Record<string, string> {
+  const stated = [...html.matchAll(/Released\s+([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})/g)].flatMap(m => {
+    const mo = MONTHS.indexOf(m[1].toLowerCase());
+    return mo < 0 ? [] : [{ pos: m.index ?? 0, date: `${m[3]}-${String(mo + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}` }];
+  });
+  const out: Record<string, string> = {};
+  for (const link of html.matchAll(/fomcminutes(\d{8})\.htm/g)) {
+    const d8 = link[1];
+    if (out[d8]) continue;
+    const meeting = iso(d8);
+    let best: string | null = null, bestDist = Infinity;
+    for (const r of stated) {
+      const dist = Math.abs(r.pos - (link.index ?? 0)), lag = daysFrom(meeting, r.date);
+      if (dist <= 400 && lag >= 7 && lag <= 45 && dist < bestDist) { best = r.date; bestDist = dist; }
+    }
+    if (best) out[d8] = best;
+  }
+  return out;
+}
+
+/** The Fed releases minutes three weeks after the decision: the date when no page states it. */
+export const minutesReleaseFallback = (d8: string) => shiftDays(iso(d8), 21);
+
+/**
+ * The documents the live scrapers read for one FOMC meeting, with their live titles and sources. The
+ * minutes are dated when they were released (weeks after the meeting), the title keeps the meeting date.
+ */
+export function fomcMeetingDocs(d8: string, minutesReleased?: string | null): FedEntry[] {
   const date = iso(d8), md = mdY(d8);
   return [
     { kind: 'statement', date, title: `FOMC Statement — ${md}`, source: 'FOMC Statement', url: `${FED}/newsevents/pressreleases/monetary${d8}a.htm` },
-    { kind: 'minutes', date, title: `FOMC Minutes — ${md}`, source: 'FOMC Minutes', url: `${FED}/monetarypolicy/fomcminutes${d8}.htm` },
+    { kind: 'minutes', date: minutesReleased || minutesReleaseFallback(d8), title: `FOMC Minutes — ${md}`, source: 'FOMC Minutes', url: `${FED}/monetarypolicy/fomcminutes${d8}.htm` },
     { kind: 'presser', date, title: `FOMC Press Conference Transcript — ${md}`, source: 'FOMC Press Conf',
       url: `${FED}/mediacenter/files/FOMCpresconf${d8}.pdf`, altUrl: `${FED}/monetarypolicy/fomcpressconf${d8}.htm` },
   ];
+}
+
+/** The meeting (YYYY-MM-DD) a minutes row belongs to, from its URL or its title; null if neither says. */
+export function minutesMeetingDate(row: { url?: string | null; title?: string | null }): string | null {
+  const u = row.url?.match(/fomcminutes(\d{8})/);
+  if (u) return iso(u[1]);
+  const t = row.title?.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  return t ? `${t[3]}-${t[1]}-${t[2]}` : null;
 }
 
 /**

@@ -9,7 +9,7 @@ export const KNOWN_MODES = [
   'scrape',
   'repair-transcripts', 'text-signals-access', 'scoring-status', 'rescore-frozen', 'resolve-remarks',
   'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents',
-  'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred',
+  'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes',
 ] as const;
 
 /** null when the request may proceed; otherwise the error to return. */

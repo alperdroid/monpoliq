@@ -84,7 +84,7 @@ const Dashboard = () => {
       `monpol-index-history-${today}.csv`);
   };
 
-  const ev = fitted?.evaluation;
+  const ev = fitted?.ours.evaluation, mev = fitted?.market?.evaluation;
 
   return (
     <div className="space-y-6 animate-slide-in">
@@ -97,8 +97,9 @@ const Dashboard = () => {
         </div>
         {ev && ev.n > 0 && (
           <p className="text-[11px] text-muted-foreground">
-            Fitted odds, tested walk-forward on {ev.n} meetings since {ev.from?.slice(0, 4)}: Brier <span className="font-mono text-foreground">{ev.brier?.toFixed(2)}</span> vs
-            {' '}<span className="font-mono">{ev.brierHold?.toFixed(2)}</span> for "no change" · <Link to="/predictions" className="text-primary hover:underline">track record</Link>
+            Odds tested walk-forward on {ev.n} meetings since {ev.from?.slice(0, 4)}, Brier: our model <span className="font-mono text-foreground">{ev.brier?.toFixed(2)}</span>
+            {mev && <>, market-implied <span className="font-mono text-foreground">{mev.brier?.toFixed(2)}</span></>}, "no change" <span className="font-mono">{ev.brierHold?.toFixed(2)}</span>
+            {' '}· <Link to="/predictions" className="text-primary hover:underline">track record</Link>
           </p>
         )}
       </div>
@@ -109,7 +110,7 @@ const Dashboard = () => {
         <div className="grid lg:grid-cols-2 gap-4">
           {(['FED', 'ECB'] as const).map(b => (
             <BankOutlook key={b} bank={b} items={items} today={today} dissent={fedDissent}
-              odds={fitted?.next.find(n => n.bank === b)?.probs} oddsLoading={fitting} />
+              odds={fitted?.ours.next.find(n => n.bank === b)?.probs} marketOdds={fitted?.market?.next.find(n => n.bank === b)?.probs ?? null} oddsLoading={fitting} />
           ))}
         </div>
       )}

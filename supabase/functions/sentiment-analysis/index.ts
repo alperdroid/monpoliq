@@ -7,7 +7,7 @@
 // FOMC & ECB press conference transcripts now scraped and analyzed.
 // Aggregation: dynamic time-decay × contextual document tier × surprise-weighted stats.
 
-import { weightedAggregate, blendedAggregate, documentTier } from '../_shared/scoring-weights.ts';
+import { weightedAggregate, blendedAggregate, documentTier, MEETINGS_2026 } from '../_shared/scoring-weights.ts';
 import { applyTrendSurprise, type SeriesPoint } from '../_shared/consensus-surprise.ts';
 import { partitionForScoring } from '../_shared/relevance-filter.ts';
 import { applySpeakerCalibration, calibrateItem, baselinesFrom, rawScoreOf, pageStart, nextOffsetAfter } from '../_shared/speaker-calibration.ts';
@@ -15,6 +15,7 @@ import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-g
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
 import { aiChatCompletions } from '../_shared/ai.ts';
 import { unknownModeError, KNOWN_MODES } from '../_shared/modes.ts';
+import { EUROSTAT_SERIES, eurostatUrl, eurostatPage, parseJsonStat, approxRelease } from '../_shared/eurostat-history.ts';
 import {
   statementDelta, fomcVote, fomcDissents, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
   BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
@@ -33,7 +34,7 @@ import {
 } from '../_shared/ecb-history.ts';
 import {
   FED_HISTORY_FIRST_YEAR, fedSpeechesUrl, fomcHistoricalUrl, FOMC_CALENDARS_URL, parseFedSpeechPage, fomcDatesFrom,
-  fomcMeetingDocs, isFomcStatementText,
+  fomcMeetingDocs, isFomcStatementText, minutesReleaseDates, minutesReleaseFallback, minutesMeetingDate,
 } from '../_shared/fed-history.ts';
 import { bisArchiveTargets, REGIONAL_FED_TARGETS, feedLinks, speechLinks, linkDate, dateRange, type ProbeTarget } from '../_shared/source-probe.ts';
 import {
@@ -1602,15 +1603,17 @@ async function fetchFred(key: string, days: number): Promise<It[]> {
  * `output_type=4` returns each observation's FIRST release together with the real
  * publication date (`realtime_start`), which lets us rebuild the true history.
  */
-async function backfillFred(key: string, fromDate: string): Promise<It[]> {
+async function backfillFred(key: string, fromDate: string, toDate = new Date().toISOString().split('T')[0]): Promise<It[]> {
   const today = new Date().toISOString().split('T')[0];
+  // observations from 14 months before `fromDate`, so a year-on-year rate has its base month
+  const obsStart = new Date(new Date(fromDate + 'T00:00:00Z').getTime() - 427 * 86400000).toISOString().slice(0, 10);
   const uniqueSeriesIds = [...new Set(FR.map(s => s.id))];
   // period -> { value, released } per series, ordered oldest → newest
   const hist: Record<string, { period: string; value: number; released: string }[]> = {};
 
   await Promise.allSettled(uniqueSeriesIds.map(async id => {
     const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${id}&api_key=${key}` +
-      `&file_type=json&output_type=4&realtime_start=2024-01-01&observation_start=2023-01-01&sort_order=asc`;
+      `&file_type=json&output_type=4&realtime_start=${obsStart}&observation_start=${obsStart}&sort_order=asc`;
     const r = await sf(url, 20000);
     if (!r || !r.ok) return;
     const d = await r.json();
@@ -1631,7 +1634,7 @@ async function backfillFred(key: string, fromDate: string): Promise<It[]> {
     if (!rows || rows.length < 14) continue;
     for (let i = 13; i < rows.length; i++) {
       const cur = rows[i];
-      if (cur.released < fromDate || cur.released > today) continue;
+      if (cur.released < fromDate || cur.released > today || cur.released > toDate) continue;
       const v = [cur.value, ...rows.slice(0, i).reverse().map(r => r.value)]; // newest → oldest
       let val: number | null = null;
       if (s.tr === 'lv') val = v[0];
@@ -1655,13 +1658,43 @@ async function backfillFred(key: string, fromDate: string): Promise<It[]> {
   return out;
 }
 
+/**
+ * Euro-area data releases before the live Eurostat feed (_shared/eurostat-history.ts): the same series
+ * and metric names the live feed parses from Eurostat's headlines, scored by sv with the live EU
+ * thresholds. Eurostat serves revised figures and the release date is the series' usual delay after its
+ * reference period (both noted in reasons). Released between `fromDate` and `toDate` only.
+ */
+async function backfillEurostat(fromDate: string, toDate: string): Promise<{ items: It[]; errors: string[] }> {
+  const since = new Date(new Date(fromDate + 'T00:00:00Z').getTime() - 200 * 86400000).toISOString().slice(0, 7);
+  const items: It[] = [], errors: string[] = [];
+  await Promise.all(EUROSTAT_SERIES.map(async s => {
+    const t = EU.find(e => e.met === s.met);
+    if (!t || t.ht === null || t.dt === null) { errors.push(`${s.met}: no live threshold`); return; }
+    try {
+      const r = await sf(eurostatUrl(s, since), 30000);
+      if (!r || !r.ok) { errors.push(`${s.met}: HTTP ${r?.status ?? 'timeout'}`); return; }
+      for (const o of parseJsonStat(await r.json())) {
+        const released = approxRelease(o.period, s.lagDays);
+        if (released < fromDate || released > toDate) continue;
+        const sc = sv(o.value, t.ht, t.dt, t.dir, t.w, t.met);
+        items.push({
+          bank: 'ECB', source: 'Eurostat', item_date: released,
+          title: `${s.met}: ${sc.value} (Eurostat ${s.dataset}, ref ${o.period.slice(0, 7)})`, url: eurostatPage(s),
+          is_statistical: true, hawk_pts: 0, dove_pts: 0, net_score: sc.net_score, label: sc.label, word_count: 0,
+          reasons: ['eurostat', 'backfill', 'period:' + o.period, 'release date approximate', 'revised figure'],
+          stat_metric: sc.metric, stat_value: sc.value, stat_weight: t.w,
+        } as It);
+      }
+    } catch (e) { errors.push(`${s.met}: ${(e as Error).message}`); }
+  }));
+  return { items: items.sort((a, b) => a.item_date.localeCompare(b.item_date)), errors };
+}
+
 
 
 // ── FOMC Minutes ──
-const KNOWN_FOMC_DATES = [
-  '20260128','20260318','20260506','20260617','20260729','20260917','20261028','20261216',
-  '20250129','20250319','20250507','20250618','20250730','20250917','20251029','20251210',
-];
+// Meetings from the shared calendar (MEETINGS_2026); minutes dated when released, as the calendar page states.
+const KNOWN_FOMC_DATES = (MEETINGS_2026.FED || []).map(d => d.replace(/-/g, ''));
 
 async function fetchFomcMinutes(cutoffDate: string): Promise<{ title: string; text: string; date: string; url: string }[]> {
   const items: { title: string; text: string; date: string; url: string }[] = [];
@@ -1673,6 +1706,9 @@ async function fetchFomcMinutes(cutoffDate: string): Promise<{ title: string; te
     return meetDate >= cutoff && meetDate <= now;
   });
   console.log('FOMC Minutes: checking ' + relevantDates.length + ' dates');
+  const cal = relevantDates.length ? await sf(FOMC_CALENDARS_URL, 15000) : null;
+  const released = cal && cal.ok ? minutesReleaseDates(await cal.text()) : {};
+  const today = now.toISOString().slice(0, 10);
   const results = await Promise.allSettled(relevantDates.map(async (dateStr) => {
     const url = 'https://www.federalreserve.gov/monetarypolicy/fomcminutes' + dateStr + '.htm';
     const r = await sf(url, 12000);
@@ -1683,7 +1719,9 @@ async function fetchFomcMinutes(cutoffDate: string): Promise<{ title: string; te
     if (text.length < 500) return null;
     console.log('FOMC Minutes found: ' + dateStr + ' (' + text.length + ' chars)');
     const y = dateStr.slice(0, 4), m = dateStr.slice(4, 6), day = dateStr.slice(6, 8);
-    return { title: 'FOMC Minutes — ' + m + '/' + day + '/' + y, text, date: y + '-' + m + '-' + day, url };
+    const date = released[dateStr] || minutesReleaseFallback(dateStr);
+    if (date > today) return null;
+    return { title: 'FOMC Minutes — ' + m + '/' + day + '/' + y, text, date, url };
   }));
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value) items.push(r.value);
@@ -2335,8 +2373,10 @@ async function computeTextSignals(sbUrl: string, sbKey: string): Promise<Record<
   const minutesVsPresser: Record<string, unknown>[] = [];
   const fedPc = docs.filter(d => d.source === 'FOMC Press Conf'), fedMin = docs.filter(d => d.source === 'FOMC Minutes');
   for (const m of fedMin) {
-    const p = fedPc.find(x => x.item_date === m.item_date);
-    if (p) minutesVsPresser.push({ bank: 'FED', meeting: m.item_date, minutes: m.net_score, presser: p.net_score, gap: Math.round((m.net_score - p.net_score) * 1000) / 1000 });
+    // minutes are dated at release, weeks after the meeting: pair them by the meeting they record
+    const meeting = minutesMeetingDate(m) ?? m.item_date;
+    const p = fedPc.find(x => x.item_date === meeting);
+    if (p) minutesVsPresser.push({ bank: 'FED', meeting, published: m.item_date, minutes: m.net_score, presser: p.net_score, gap: Math.round((m.net_score - p.net_score) * 1000) / 1000 });
   }
   const ecbPc = onePerDate(docs.filter(d => d.source === 'ECB Press Conf')), ecbAcc = docs.filter(d => d.source === 'ECB Monetary Policy Accounts');
   for (const a of ecbAcc) {
@@ -2550,6 +2590,46 @@ async function rescoreFrozen(bank: string, sbUrl: string, sbKey: string, apply: 
 // 0.35·level + 0.65·surprise and their weight raised. This puts back the level score and the series'
 // own weight, from the same rules that score new releases (FR for FRED, ss() for Eurostat titles).
 // Dry run unless apply.
+
+/**
+ * FOMC minutes stored on their meeting day (as the Fed history backfill and the old live scraper dated
+ * them) moved to the day they were released: the date the calendar pages state (fomccalendars, the
+ * historical pages), else three weeks after the meeting, the Fed's rule. Dry run unless apply.
+ */
+async function redateFomcMinutes(sbUrl: string, sbKey: string, apply: boolean) {
+  const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
+  const released: Record<string, string> = {};
+  const pages = [FOMC_CALENDARS_URL, ...[2017, 2018, 2019, 2020, 2021].map(fomcHistoricalUrl)];
+  const read = await Promise.all(pages.map(u => sf(u, 20000)));
+  for (const r of read) if (r && r.ok) Object.assign(released, minutesReleaseDates(await r.text()));
+  const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=id,title,item_date,url&bank=eq.FED&source=eq.FOMC%20Minutes&order=item_date.asc&limit=1000`, { headers: hd });
+  if (!r.ok) throw new Error(`could not read stored minutes: ${r.status}`);
+  const rows: { id: string; title: string; item_date: string; url: string | null }[] = await r.json();
+  const changes: { id: string; title: string; from: string; to: string; stated: boolean }[] = [];
+  const unknown: string[] = [];
+  for (const row of rows) {
+    const meeting = minutesMeetingDate(row);
+    if (!meeting) { unknown.push(row.title); continue; }
+    const d8 = meeting.replace(/-/g, '');
+    const to = released[d8] || minutesReleaseFallback(d8);
+    if (row.item_date !== to) changes.push({ id: row.id, title: row.title, from: row.item_date, to, stated: !!released[d8] });
+  }
+  let written = 0;
+  if (apply) {
+    for (const c of changes) {
+      const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${c.id}`, {
+        method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }, body: JSON.stringify({ item_date: c.to }),
+      });
+      if (p.ok) written++;
+      else console.error('redate minutes failed:', c.title, p.status, await p.text());
+    }
+  }
+  return {
+    mode: 'redate-fomc-minutes', apply, stored: rows.length, to_change: changes.length, written,
+    release_dates_read: Object.keys(released).length, from_rule: changes.filter(c => !c.stated).length, unknown,
+    rows: changes.slice(-12).map(({ id: _id, ...c }) => c),
+  };
+}
 async function restoreStatLevels(sbUrl: string, sbKey: string, apply: boolean): Promise<Record<string, unknown>> {
   const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
   type Row = { id: string; bank: string; source: string; title: string; item_date: string; stat_metric: string | null; stat_value: number | null;
@@ -3030,11 +3110,16 @@ async function fedHistoryEntries(year: number, notes: string[]): Promise<HistEnt
   if (speeches && speeches.ok) {
     for (const e of parseFedSpeechPage(await speeches.text())) if (e.date <= today && e.date.startsWith(String(year))) entries.push(e);
   } else notes.push(`speeches page unavailable (${speeches?.status ?? 'no answer'})`);
-  // meetings: the historical page (published ~5 years on), else the calendars page
+  // meetings: the historical page (published ~5 years on), else the calendars page; minutes dated at release
   const dates = new Set<string>();
-  for (const r of [hist, cal]) if (r && r.ok) for (const d of fomcDatesFrom(await r.text())) if (d.startsWith(String(year))) dates.add(d);
+  let released: Record<string, string> = {};
+  for (const r of [hist, cal]) if (r && r.ok) {
+    const html = await r.text();
+    for (const d of fomcDatesFrom(html)) if (d.startsWith(String(year))) dates.add(d);
+    released = { ...minutesReleaseDates(html), ...released };
+  }
   if (!dates.size) notes.push('no FOMC meetings found for the year');
-  for (const d of [...dates].sort()) for (const e of fomcMeetingDocs(d)) if (e.date <= today) entries.push(e);
+  for (const d of [...dates].sort()) for (const e of fomcMeetingDocs(d, released[d])) if (e.date <= today) entries.push(e);
   return entries;
 }
 
@@ -3280,7 +3365,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -3299,6 +3384,13 @@ Deno.serve(async (req) => {
       });
     }
     //   { "mode": "rebuild-dissents", "apply": false }   (FOMC dissents from the statements; dry run by default)
+    if (body.mode === 'redate-fomc-minutes') {
+      try {
+        return new Response(JSON.stringify(await redateFomcMinutes(sbUrl, sbKey, body.apply === true)), { headers: { ...CH, 'Content-Type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
+      }
+    }
     if (body.mode === 'restore-stat-levels') {
       try {
         return new Response(JSON.stringify(await restoreStatLevels(sbUrl, sbKey, body.apply === true)), { headers: { ...CH, 'Content-Type': 'application/json' } });
@@ -3377,29 +3469,45 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (body.mode === 'backfill-fred') {
-
-      const from = body.from || '2026-01-01';
-      const items = fk ? await backfillFred(fk, from) : [];
-      let saved = 0;
-      for (let i = 0; i < items.length; i += 50) {
-        const batch = items.slice(i, i + 50);
-        const resp = await fetch(sbUrl + '/rest/v1/sentiment_items?on_conflict=bank,source,title,item_date', {
-          method: 'POST', headers: persistHd,
-          body: JSON.stringify(batch.map(it => ({
-            bank: it.bank, source: it.source, item_date: it.item_date, title: it.title,
-            url: it.url || '', is_statistical: it.is_statistical,
-            hawk_pts: it.hawk_pts, dove_pts: it.dove_pts, net_score: it.net_score,
-            label: it.label, word_count: it.word_count, reasons: it.reasons,
-            stat_metric: it.stat_metric, stat_value: it.stat_value, stat_weight: it.stat_weight,
-          }))),
+    // Data-release history (admin; dry run unless apply). Run a few years per call for long ranges.
+    //   { "mode": "backfill-fred", "from": "2017-01-01", "to": "2019-12-31", "apply": false }   (ALFRED first releases, real publication dates)
+    //   { "mode": "backfill-eurostat", "from": "2017-01-01", "to": "2025-12-31", "apply": false }   (euro area, before the live feed)
+    if (body.mode === 'backfill-fred' || body.mode === 'backfill-eurostat') {
+      const fred = body.mode === 'backfill-fred';
+      const from = typeof body.from === 'string' ? body.from : fred ? '2026-01-01' : '2017-01-01';
+      const to = typeof body.to === 'string' ? body.to : fred ? new Date().toISOString().slice(0, 10) : '2025-12-31';
+      const apply = body.apply === true;
+      if (fred && !fk) {
+        return new Response(JSON.stringify({ error: 'FRED_API_KEY is not set: the FRED history needs the API (ALFRED first releases)' }), {
+          status: 400, headers: { ...CH, 'Content-Type': 'application/json' },
         });
-        if (resp.ok) saved += batch.length;
-        else console.error('backfill persist error:', resp.status, await resp.text());
       }
-      return new Response(JSON.stringify({ mode: 'backfill-fred', from, found: items.length, saved }), {
-        headers: { ...CH, 'Content-Type': 'application/json' },
-      });
+      const { items, errors } = fred ? { items: await backfillFred(fk!, from, to), errors: [] as string[] } : await backfillEurostat(from, to);
+      const byMetric: Record<string, number> = {};
+      for (const it of items) byMetric[it.stat_metric || '?'] = (byMetric[it.stat_metric || '?'] || 0) + 1;
+      let saved = 0;
+      if (apply) {
+        for (let i = 0; i < items.length; i += 50) {
+          const batch = items.slice(i, i + 50);
+          const resp = await fetch(sbUrl + '/rest/v1/sentiment_items?on_conflict=bank,source,title,item_date', {
+            method: 'POST', headers: persistHd,
+            body: JSON.stringify(batch.map(it => ({
+              bank: it.bank, source: it.source, item_date: it.item_date, title: it.title,
+              url: it.url || '', is_statistical: it.is_statistical,
+              hawk_pts: it.hawk_pts, dove_pts: it.dove_pts, net_score: it.net_score,
+              label: it.label, word_count: it.word_count, reasons: it.reasons,
+              stat_metric: it.stat_metric, stat_value: it.stat_value, stat_weight: it.stat_weight,
+            }))),
+          });
+          if (resp.ok) saved += batch.length;
+          else console.error('backfill persist error:', resp.status, await resp.text());
+        }
+      }
+      return new Response(JSON.stringify({
+        mode: body.mode, from, to, apply, found: items.length, saved, by_metric: byMetric, errors,
+        first: items[0]?.item_date ?? null, last: items[items.length - 1]?.item_date ?? null,
+        sample: items.slice(-3).map(it => ({ date: it.item_date, title: it.title, score: it.net_score })),
+      }), { headers: { ...CH, 'Content-Type': 'application/json' } });
     }
 
 

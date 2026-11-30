@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts
-import { parseFedSpeechPage, fomcDatesFrom, fomcMeetingDocs, isFomcStatementText, fedSpeechesUrl } from '../fed-history.ts';
+import { parseFedSpeechPage, fomcDatesFrom, fomcMeetingDocs, isFomcStatementText, fedSpeechesUrl, minutesReleaseDates, minutesReleaseFallback, minutesMeetingDate } from '../fed-history.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -32,7 +32,20 @@ check('meeting docs: live titles, sources and URLs', docs.length === 3
   && docs[1].title === 'FOMC Minutes — 03/15/2020' && docs[1].url.endsWith('/monetarypolicy/fomcminutes20200315.htm')
   && docs[2].title === 'FOMC Press Conference Transcript — 03/15/2020' && docs[2].source === 'FOMC Press Conf'
   && docs[2].url.endsWith('/mediacenter/files/FOMCpresconf20200315.pdf') && !!docs[2].altUrl?.endsWith('/monetarypolicy/fomcpressconf20200315.htm'));
-check('meeting docs: dated by the decision', docs.every(d => d.date === '2020-03-15'));
+check('meeting docs: statement and press conference dated by the decision', docs[0].date === '2020-03-15' && docs[2].date === '2020-03-15');
+check('meeting docs: minutes dated at release, three weeks on unless a page states the day', docs[1].date === '2020-04-05'
+  && fomcMeetingDocs('20200315', '2020-04-08')[1].date === '2020-04-08', docs[1].date);
+
+// fomccalendars.htm states the release after the link; the historical pages state it before
+const calendars = `<div>January 27-28 Minutes: <a href="/monetarypolicy/fomcminutes20260128.htm">HTML</a> (Released February 18, 2026)</div>
+<div>March 17-18* Statement: <a href="/newsevents/pressreleases/monetary20260318a.htm">HTML</a> Minutes: <a href="/monetarypolicy/fomcminutes20260318.htm">HTML</a> (Released April 08, 2026)</div>`;
+const historical = `<p> Minutes (Released February 20, 2019):<br> <a href="/monetarypolicy/fomcminutes20190130.htm">HTML</a> | <a href="/monetarypolicy/files/fomcminutes20190130.pdf">PDF</a></p>`;
+const rel = { ...minutesReleaseDates(calendars), ...minutesReleaseDates(historical) };
+check('release dates: read after the link and before it', rel['20260128'] === '2026-02-18' && rel['20260318'] === '2026-04-08' && rel['20190130'] === '2019-02-20' && Object.keys(rel).length === 3, JSON.stringify(rel));
+check('release dates: never a neighbouring meeting\'s (the March link sits near February\'s date)', rel['20260318'] !== '2026-02-18');
+check('fallback: three weeks after the decision', minutesReleaseFallback('20260916') === '2026-10-07');
+check('a minutes row\'s meeting: from the URL, else the title', minutesMeetingDate({ url: 'https://www.federalreserve.gov/monetarypolicy/fomcminutes20260916.htm' }) === '2026-09-16'
+  && minutesMeetingDate({ title: 'FOMC Minutes — 07/29/2026' }) === '2026-07-29' && minutesMeetingDate({ title: 'Something else' }) === null);
 
 check('statement check: a policy statement records the vote', isFomcStatementText('The Committee decided to lower the target range. Voting for the FOMC monetary policy action were Jerome H. Powell, Chair;')
   && isFomcStatementText('Voting for the monetary policy action were Jerome H. Powell') && isFomcStatementText('Voting for this action were Jerome H. Powell'));

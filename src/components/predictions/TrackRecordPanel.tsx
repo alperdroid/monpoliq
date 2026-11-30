@@ -7,10 +7,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MetricCard } from '@/components/analytics/MetricCard';
 import { Target } from 'lucide-react';
 import { CENTRAL_BANK_MEETINGS } from '@/data/meeting-schedule';
-import { buildTrackRecord, summarize, fromCacheRows, type MeetingRecord } from '@/lib/track-record';
+import { buildTrackRecord, summarize, fromCacheRows, argmax, type MeetingRecord } from '@/lib/track-record';
 import { useFittedModel, type FittedOutlook } from '@/hooks/useFittedModel';
-import { FEATURE_LABEL } from '@/lib/empirical-model';
-import { ANCHOR_PARAMS } from '@/lib/scoring-weights';
 import { useShowMore } from '@/components/analytics/ShowMore';
 import { getCachedSentimentItems } from '@/lib/api/sentiment';
 
@@ -61,56 +59,83 @@ function RecordRow({ r }: { r: MeetingRecord }) {
   );
 }
 
-const signedW = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+type Ev = FittedOutlook['ours']['evaluation'];
+const ACTION_CLS: Record<string, string> = { hike: 'text-signal-hawkish', cut: 'text-signal-dovish', hold: '' };
 
-/** The fitted model's walk-forward record: what it would have said before each meeting, from earlier meetings only. */
+function ModelScore({ title, note, ev, bank }: { title: string; note: string; ev: Ev; bank: 'FED' | 'ECB' | 'ALL' }) {
+  const rows = ev.rows.filter(r => bank === 'ALL' || r.bank === bank);
+  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const moves = rows.filter(r => r.outcome !== 'hold');
+  return (
+    <div className="space-y-1">
+      <p className="text-xs font-medium">{title} <span className="text-[10px] font-normal text-muted-foreground">{note}</span></p>
+      <div className="grid grid-cols-4 gap-2 text-xs">
+        <div><p className="text-[10px] text-muted-foreground">Brier</p><p className="font-mono font-semibold">{fmt(mean(rows.map(r => r.brier)))}</p></div>
+        <div><p className="text-[10px] text-muted-foreground">"No change"</p><p className="font-mono">{fmt(mean(rows.map(r => (r.outcome === 'hold' ? 0 : 2))))}</p></div>
+        <div><p className="text-[10px] text-muted-foreground">Hit rate</p><p className="font-mono">{rows.length ? pct(mean(rows.map(r => (r.hit ? 1 : 0)))!) : '—'}</p></div>
+        <div><p className="text-[10px] text-muted-foreground">Moves called</p><p className="font-mono">{moves.filter(r => r.hit).length} of {moves.length}</p></div>
+      </div>
+    </div>
+  );
+}
+
+/** Our model and the market-implied one, each judged walk-forward, and the meetings where they disagreed. */
 function FittedRecord({ fitted, bank, loading }: { fitted: FittedOutlook | undefined; bank: 'FED' | 'ECB' | 'ALL'; loading: boolean }) {
-  const rows = useMemo(() => (fitted?.evaluation.rows ?? []).filter(r => bank === 'ALL' || r.bank === bank).slice().reverse(), [fitted, bank]);
+  const rows = useMemo(() => {
+    if (!fitted) return [];
+    const mk = fitted.market?.evaluation.rows ?? [];
+    return fitted.ours.evaluation.rows.filter(r => bank === 'ALL' || r.bank === bank).slice().reverse()
+      .map(o => ({ o, m: mk.find(x => x.bank === o.bank && x.date === o.date) ?? null }));
+  }, [fitted, bank]);
   const { visible, footer } = useShowMore(rows, 12, bank);
   if (loading) return <Skeleton className="h-40 w-full" />;
-  if (!fitted || !fitted.evaluation.n) return <p className="text-xs text-muted-foreground text-center py-4">Not enough decided meetings to fit.</p>;
-  const n = rows.length, moves = rows.filter(r => r.outcome !== 'hold');
-  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-  const b = mean(rows.map(r => r.brier)), bh = mean(rows.map(r => (r.outcome === 'hold' ? 0 : 2)));
-  const hit = mean(rows.map(r => (r.hit ? 1 : 0)));
+  if (!fitted || !fitted.ours.evaluation.n) return <p className="text-xs text-muted-foreground text-center py-4">Not enough decided meetings to fit.</p>;
+  const d = fitted.disagreement;
+  const dRows = d ? d.rows.filter(r => bank === 'ALL' || r.bank === bank) : [];
+  const from = fitted.ours.evaluation.from?.slice(0, 4);
+  const call = (p: { hike: number; hold: number; cut: number }) => `${pct(p.hike)} / ${pct(p.hold)} / ${pct(p.cut)}`;
   return (
     <div className="rounded-md bg-surface p-3 space-y-3">
-      <div>
-        <p className="text-xs font-medium">Fitted model (no AI)</p>
-        <p className="text-[11px] text-muted-foreground">
-          Logistic regressions fitted on {fitted.fittedOn} Fed and ECB decisions since 2017, on what was known the day before each meeting:
-          {' '}{fitted.features.map(f => FEATURE_LABEL[f]).join(', ')}.
-          {!fitted.withRates && ' Market rates could not be loaded, so this fit runs without the 6-month rate.'}
-          {' '}Recent rate actions fade with a half-life the model picks from the meetings it has seen (now {fitted.halfLife} days; the
-          published index uses {ANCHOR_PARAMS.half_life_days}). Walk-forward: each meeting since {fitted.evaluation.from?.slice(0, 4)} is predicted by a model fitted
-          only on the meetings before it, half-life included; 2017 is the first year to learn from.
-        </p>
-      </div>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-        <div><p className="text-muted-foreground">Brier, walk-forward</p><p className="font-mono font-semibold">{fmt(b)}</p></div>
-        <div><p className="text-muted-foreground">"No change", same meetings</p><p className="font-mono">{fmt(bh)}</p></div>
-        <div><p className="text-muted-foreground">Hit rate</p><p className="font-mono">{hit == null ? '—' : pct(hit)} <span className="text-[10px] text-muted-foreground">of {n}</span></p></div>
-        <div><p className="text-muted-foreground">Moves called</p><p className="font-mono">{moves.filter(r => r.hit).length} of {moves.length}</p></div>
-      </div>
-      <p className="text-[10px] text-muted-foreground">
-        Weights in the full fit (standardised; hike / cut): {fitted.drivers.map(d => `${FEATURE_LABEL[d.feature]} ${signedW(d.hike)} / ${signedW(d.cut)}`).join(' · ')}.
-        Each weight holds the other inputs fixed, so a small one with an unexpected sign adds little.
+      <p className="text-[11px] text-muted-foreground">
+        Two models fitted on the {fitted.fittedOn} Fed and ECB decisions since 2017, no AI, each judged walk-forward: every meeting since {from} is
+        predicted only from the meetings before it. <span className="text-foreground">Our model</span> reads the published index (words, data and rate
+        actions, as on the Dashboard) and the direction of the last move. <span className="text-foreground">Market-implied</span> reads only the 6-month
+        rate against the policy rate: what markets price, not our forecast.
       </p>
+      <div className="grid md:grid-cols-2 gap-4">
+        <ModelScore title="Our model" note="published index + last move" ev={fitted.ours.evaluation} bank={bank} />
+        {fitted.market
+          ? <ModelScore title="Market-implied" note="6-month rate − policy rate" ev={fitted.market.evaluation} bank={bank} />
+          : <p className="text-xs text-muted-foreground">Market rates could not be loaded, so there is no market-implied record.</p>}
+      </div>
+      {d && (
+        <p className="text-[11px]">
+          <span className="font-medium">When they disagreed</span> ({dRows.length} meetings): our model was right {dRows.filter(r => r.ours === r.outcome).length} times,
+          the market {dRows.filter(r => r.market === r.outcome).length} times.
+          {dRows.length > 0 && <span className="text-muted-foreground"> Latest: {dRows.slice(-3).reverse().map(r => `${r.date} ${r.bank === 'FED' ? 'Fed' : 'ECB'} ours ${r.ours}, market ${r.market} → ${r.outcome}`).join(' · ')}.</span>}
+        </p>
+      )}
       <div>
         <div className="grid grid-cols-12 gap-2 pb-1 text-[9px] uppercase tracking-wider text-muted-foreground border-b border-border">
-          <div className="col-span-3">Meeting</div><div className="col-span-2">Outcome</div>
-          <div className="col-span-4">Call hike / hold / cut</div><div className="col-span-1">Result</div><div className="col-span-2">Brier</div>
+          <div className="col-span-3">Meeting</div><div className="col-span-1">Outcome</div>
+          <div className="col-span-3">Ours hike / hold / cut</div><div className="col-span-1">Ours</div>
+          <div className="col-span-3">Market hike / hold / cut</div><div className="col-span-1">Market</div>
         </div>
-        {visible.map(r => (
-          <div key={`${r.bank}-${r.date}`} className="grid grid-cols-12 gap-2 py-1.5 border-b border-border/50 text-[11px] items-center">
-            <div className="col-span-3 font-mono">{r.date} <span className="text-[9px] text-muted-foreground">{r.bank === 'FED' ? 'Fed' : 'ECB'}</span></div>
-            <div className={cn('col-span-2 capitalize', r.outcome === 'hike' ? 'text-signal-hawkish' : r.outcome === 'cut' ? 'text-signal-dovish' : '')}>{r.outcome}</div>
-            <div className="col-span-4 font-mono text-muted-foreground">{pct(r.probs.hike)} / {pct(r.probs.hold)} / {pct(r.probs.cut)}</div>
-            <div className={cn('col-span-1 font-semibold', r.hit ? 'text-signal-dovish' : 'text-signal-hawkish')}>{r.hit ? 'Hit' : 'Miss'}</div>
-            <div className="col-span-2 font-mono">{r.brier.toFixed(2)}</div>
-          </div>
-        ))}
+        {visible.map(({ o, m }) => {
+          const split = m && argmax(m.probs) !== argmax(o.probs);
+          return (
+            <div key={`${o.bank}-${o.date}`} className={cn('grid grid-cols-12 gap-2 py-1.5 border-b border-border/50 text-[11px] items-center', split && 'bg-prediction/5')}>
+              <div className="col-span-3 font-mono">{o.date} <span className="text-[9px] text-muted-foreground">{o.bank === 'FED' ? 'Fed' : 'ECB'}</span></div>
+              <div className={cn('col-span-1 capitalize', ACTION_CLS[o.outcome])}>{o.outcome}</div>
+              <div className="col-span-3 font-mono text-muted-foreground">{call(o.probs)}</div>
+              <div className={cn('col-span-1 font-semibold', o.hit ? 'text-signal-dovish' : 'text-signal-hawkish')}>{o.hit ? 'Hit' : 'Miss'}</div>
+              <div className="col-span-3 font-mono text-muted-foreground">{m ? call(m.probs) : '—'}</div>
+              <div className={cn('col-span-1 font-semibold', m?.hit ? 'text-signal-dovish' : 'text-signal-hawkish')}>{m ? (m.hit ? 'Hit' : 'Miss') : ''}</div>
+            </div>
+          );
+        })}
         {footer}
+        <p className="text-[10px] text-muted-foreground mt-1">Shaded rows: the two models picked different outcomes.</p>
       </div>
     </div>
   );

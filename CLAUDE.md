@@ -70,15 +70,28 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   backfill:fed-history. Former Board members are in the roster with since/until (since = joined the committee).
 - dissent_history (FED) is rebuilt from the FOMC statements by sentiment-analysis mode 'rebuild-dissents' (admin; dry run
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
-- Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
-  Fitted decision model (src/lib/empirical-model.ts, no AI): logistic P(hike)/P(cut) fitted on every decision since
-  2017 (POLICY_CALENDAR), inputs as known the day before each meeting: comms index, recent rate actions (the anchor
-  formula with a half-life the model picks from earlier meetings, ANCHOR_HALF_LIVES; settles on 60 days), last-word shift, direction of the last move and the 6-month rate minus the policy rate (Fed range
-  midpoint, ECB deposit rate; dropped when the rates cannot be loaded). The data channel is not an input: its stored
-  history starts in 2025. Judged walk-forward from 2018 (each meeting, half-life included, from earlier meetings only;
-  2017 is the first year to learn from), never leave-one-out, which leaks the future. Exact Newton fit.
-  Tested Nov 2026: the words index's own settings (tiers, decay, window, speaker cap, calibration) do not change its
-  predictive power; only the rate-action half-life did, so the owner moved the published anchor to it (below). Pivot/multi-horizon panels are AI estimates and say so.
+- Prediction track record (src/lib/track-record.ts): stored AI predictions scored against recorded decisions.
+  Fitted models (src/lib/empirical-model.ts, no AI), owner's choice Nov 2026 ("option 1"), shown side by side on
+  Predictions and the Dashboard: OUR MODEL = the published index (headline: words, data, rate actions) + direction of the
+  last move; MARKET-IMPLIED = the 6-month rate minus the policy rate (Fed range midpoint, ECB deposit rate; null when the
+  rates cannot be loaded), labelled as the market's view, not our forecast. Both logistic P(hike)/P(cut), pooled over both
+  banks, fitted on every decision since 2017 (POLICY_CALENDAR) with what was known the day before; judged walk-forward from
+  2018 (each meeting from earlier meetings only; never leave-one-out, which leaks the future); exact Newton fit. Where
+  the two disagree is flagged, with the record of who was right (disagreements()). Tested Nov 2026: our model 0.35 Brier,
+  market-implied 0.28, no change 0.67; words add nothing to the market; the words index's own settings and inflation
+  breakevens (5y/10y/5y5y, Cleveland Fed) add no predictive power; for the ECB our model is about as good as the market
+  measure. Our model needs the data part's history (backfill-fred, backfill-eurostat below). Pivot/multi-horizon panels
+  are AI estimates and say so.
+- Data-release history (admin; dry run unless apply; from/to): 'backfill-fred' = ALFRED first releases with their real
+  publication dates (FRED_API_KEY), Admin runs 2017–2024; 'backfill-eurostat' = euro area 2017–2025 from Eurostat's
+  database (_shared/eurostat-history.ts: the live feed's series and metric names, scored with the live EU thresholds;
+  revised figures, approximate release dates, both noted in reasons). Live feeds cover from 2025 (US) / 2026 (euro area).
+- FOMC minutes are dated when released (about three weeks after the meeting), the title keeps the meeting date:
+  minutesReleaseDates() reads the date the Fed's calendar pages state, else minutesReleaseFallback() (+21 days).
+  The live scraper takes its meetings from MEETINGS_2026. Stored rows from before are moved by mode 'redate-fomc-minutes'
+  (admin; dry run unless apply). Pair minutes with their meeting by minutesMeetingDate() (URL/title), never by item_date.
+- Meeting pages (src/lib/meeting-links.ts): a meeting links the run-up (after the previous meeting, before the decision
+  day) and the decision day's own releases, never what came after it; minutes/accounts belong to the next cycle.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
 - Data channel of the index (statsAggregate in BOTH scoring-weights files; decided Nov 2026): economic releases only
@@ -142,5 +155,6 @@ deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (8/8)
 deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (18/18)
 deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (23/23)
-deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (12/12)
+deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (17/17)
+deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)

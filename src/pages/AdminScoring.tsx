@@ -147,6 +147,51 @@ export default function AdminScoring() {
     setSlResult(data ?? null);
     setSlBusy(false);
   };
+  // Data-release history (2017 on): US from FRED first releases, euro area from Eurostat before the live feed
+  const [dhApply, setDhApply] = useState(false);
+  const [dhConfirm, setDhConfirm] = useState<null | 'fred' | 'eurostat'>(null);
+  const [dhBusy, setDhBusy] = useState(false);
+  const [dhLog, setDhLog] = useState<Record<string, unknown>[]>([]);
+  const [dhErr, setDhErr] = useState<string | null>(null);
+  const runDataHistory = async (which: 'fred' | 'eurostat') => {
+    setDhConfirm(null); setDhBusy(true); setDhErr(null); setDhLog([]);
+    try {
+      const mode = `backfill-${which}`;
+      await ensureBackendMode(mode);
+      // up to where the stored releases start (US 2025, euro area 2026); a few years per call keeps each run short
+      const chunks = which === 'fred'
+        ? [['2017-01-01', '2019-12-31'], ['2020-01-01', '2022-12-31'], ['2023-01-01', '2024-12-31']]
+        : [['2017-01-01', '2025-12-31']];
+      for (const [from, to] of chunks) {
+        const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode, from, to, apply: dhApply } });
+        if (error || data?.error) throw new Error(`${from}–${to}: ${String(data?.error || error?.message)}`);
+        setDhLog(l => [...l, data]);
+      }
+    } catch (e) {
+      setDhErr((e as Error).message);
+    } finally {
+      setDhBusy(false);
+    }
+  };
+  // FOMC minutes stored on their meeting day: moved to the day they were released
+  const [mnApply, setMnApply] = useState(false);
+  const [mnConfirm, setMnConfirm] = useState(false);
+  const [mnBusy, setMnBusy] = useState(false);
+  const [mnResult, setMnResult] = useState<Record<string, unknown> | null>(null);
+  const [mnErr, setMnErr] = useState<string | null>(null);
+  const runRedateMinutes = async () => {
+    setMnConfirm(false); setMnBusy(true); setMnErr(null); setMnResult(null);
+    try {
+      await ensureBackendMode('redate-fomc-minutes');
+      const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'redate-fomc-minutes', apply: mnApply } });
+      if (error || data?.error) throw new Error(String(data?.error || error?.message));
+      setMnResult(data ?? null);
+    } catch (e) {
+      setMnErr((e as Error).message);
+    } finally {
+      setMnBusy(false);
+    }
+  };
   // History backfill (2017 on), from each bank's own records
   const [ehBank, setEhBank] = useState<'ecb' | 'fed'>('ecb');
   const thisYear = new Date().getUTCFullYear();
@@ -515,8 +560,8 @@ export default function AdminScoring() {
       <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold">Data releases: restore level scores</h2>
         <p className="text-xs text-muted-foreground leading-snug">
-          The index now reads each data release&rsquo;s level; surprises are a separate signal on Edge Signals. A few older
-          releases were stored with a blended score (0.35&middot;level + 0.65&middot;surprise) and a raised weight. This puts back
+          The index now reads each data release&rsquo;s level; the change since the previous release is a separate signal on Edge Signals.
+          A few older releases were stored with a blended score (0.35&middot;level + 0.65&middot;change) and a raised weight. This puts back
           their level score and the series&rsquo; own weight. Unchecked: lists them. Checked: writes them.
         </p>
         <div className="flex flex-wrap items-center gap-4">
@@ -537,6 +582,66 @@ export default function AdminScoring() {
           </div>
         )}
         {slErr && <p className="text-xs text-destructive">{slErr}</p>}
+      </section>
+
+      {/* Data-release history */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">Data history: releases back to 2017</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          The index&rsquo;s data part, and so &ldquo;our model&rdquo; on Predictions, needs data releases as far back as the
+          communications. US: FRED first releases with their real publication dates for 2017&ndash;2024 (needs FRED_API_KEY). Euro area:
+          Eurostat&rsquo;s database for 2017&ndash;2025, scored with the live thresholds (revised figures, release dates
+          approximate). Unchecked: counts only. Checked: writes.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={dhApply} disabled={dhBusy} onCheckedChange={v => setDhApply(v === true)} />
+            Apply (write the releases)
+          </label>
+          <Button size="sm" disabled={dhBusy} onClick={() => (dhApply ? setDhConfirm('fred') : runDataHistory('fred'))}>US data (FRED)</Button>
+          <Button size="sm" disabled={dhBusy} onClick={() => (dhApply ? setDhConfirm('eurostat') : runDataHistory('eurostat'))}>Euro-area data (Eurostat)</Button>
+          {dhBusy && <span className="text-xs text-muted-foreground">Running…</span>}
+        </div>
+        {dhLog.length > 0 && (
+          <div className="space-y-1 text-xs font-mono">
+            {dhLog.map((r, i) => (
+              <p key={i}>
+                {String(r.mode)} {String(r.from)}–{String(r.to)}: {String(r.found)} releases ({String(r.first ?? '—')} → {String(r.last ?? '—')})
+                {r.apply ? ` · written ${String(r.saved)}` : ' · dry run'}
+                {r.by_metric ? ` · ${Object.entries(r.by_metric as Record<string, number>).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}
+                {Array.isArray(r.errors) && (r.errors as string[]).length > 0 ? ` · errors: ${(r.errors as string[]).join('; ')}` : ''}
+              </p>
+            ))}
+          </div>
+        )}
+        {dhErr && <p className="text-xs text-destructive">{dhErr}</p>}
+      </section>
+
+      {/* FOMC minutes: release dates */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">FOMC minutes: date them at release</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          Minutes come out three weeks after a meeting, but the stored rows carry the meeting day, so they counted in the index
+          weeks early and showed among a meeting&rsquo;s own releases. This moves each to the release date the Fed&rsquo;s calendar
+          pages state (else three weeks on). Unchecked: lists them. Checked: writes them.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={mnApply} disabled={mnBusy} onCheckedChange={v => setMnApply(v === true)} />
+            Apply (move the dates)
+          </label>
+          <Button size="sm" disabled={mnBusy} onClick={() => (mnApply ? setMnConfirm(true) : runRedateMinutes())}>{mnBusy ? 'Running…' : 'Run'}</Button>
+        </div>
+        {mnResult && (
+          <div className="space-y-1 text-xs font-mono">
+            <p>{String(mnResult.stored)} minutes stored · {String(mnResult.to_change)} to move ({String(mnResult.from_rule ?? 0)} by the three-week rule)
+              {mnResult.apply ? ` · moved ${String(mnResult.written)}` : ' · dry run'}</p>
+            {Array.isArray(mnResult.rows) && (mnResult.rows as Record<string, unknown>[]).map((r, i) => (
+              <p key={i}>{String(r.title)}: {String(r.from)} → {String(r.to)}{r.stated ? '' : ' (rule)'}</p>
+            ))}
+          </div>
+        )}
+        {mnErr && <p className="text-xs text-destructive">{mnErr}</p>}
       </section>
 
       {/* History backfill (ECB, Fed) */}
@@ -834,6 +939,38 @@ export default function AdminScoring() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={runDissents}>Replace</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={dhConfirm !== null} onOpenChange={o => !o && setDhConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Write the {dhConfirm === 'fred' ? 'US (FRED)' : 'euro-area (Eurostat)'} data history?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Data releases from 2017 are added to the statistical channel (rows already stored are updated, not duplicated). The index&rsquo;s
+              history and the fitted models change accordingly; today&rsquo;s index does not, as it reads the last 60 days only.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => dhConfirm && runDataHistory(dhConfirm)}>Write</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={mnConfirm} onOpenChange={setMnConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Move FOMC minutes to their release dates?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Each stored minutes row gets the day it was released. The index history, meeting pages and document signals read the
+              new dates; the scores themselves do not change.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={runRedateMinutes}>Move</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

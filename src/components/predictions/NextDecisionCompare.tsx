@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { Skeleton } from '@/components/ui/skeleton';
 import { OddsBar } from '@/components/dashboard/BankOutlook';
-import { fetchAIPredictions, fetchMarketData } from '@/lib/api/predictions';
-import type { NextCall } from '@/hooks/useFittedModel';
-import type { Probs } from '@/lib/track-record';
+import { fetchAIPredictions } from '@/lib/api/predictions';
+import type { FittedOutlook } from '@/hooks/useFittedModel';
+import { argmax, type Probs } from '@/lib/track-record';
 
 type Bank = 'FED' | 'ECB';
 const NAME: Record<Bank, string> = { FED: 'Federal Reserve', ECB: 'European Central Bank' };
@@ -21,25 +21,24 @@ function View({ title, note, probs, loading, empty }: { title: string; note: str
   );
 }
 
-/** The next decision three ways: fitted on the decisions since 2017 (no AI), the Gemini model, and published market pricing. */
-export function NextDecisionCompare({ fitted, fitting }: { fitted: NextCall[] | undefined; fitting: boolean }) {
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+/** The next decision three ways: our model (the published index), what the market prices, and the Gemini model. */
+export function NextDecisionCompare({ fitted, fitting }: { fitted: FittedOutlook | undefined; fitting: boolean }) {
   const ai = useQuery({ queryKey: ['ai-predictions'], queryFn: fetchAIPredictions, staleTime: 1000 * 60 * 30, retry: 1 });
-  const market = useQuery({ queryKey: ['market-sentiment'], queryFn: fetchMarketData, staleTime: 1000 * 60 * 30, retry: 1 });
 
   const aiProbs = (b: Bank): Probs | null => {
     const p = ai.data?.[b === 'FED' ? 'fed' : 'ecb'];
     return p ? { hike: p.hike_probability, hold: p.hold_probability, cut: p.cut_probability } : null;
   };
-  const marketProbs = (b: Bank): Probs | null => {
-    const i = market.data?.instruments.find(x => x.bank === b && x.category === 'rate_futures'
-      && x.market_hike_prob != null && x.market_hold_prob != null && x.market_cut_prob != null);
-    return i ? { hike: i.market_hike_prob!, hold: i.market_hold_prob!, cut: i.market_cut_prob! } : null;
-  };
+  const d = fitted?.disagreement;
 
   return (
     <div className="grid lg:grid-cols-2 gap-4">
       {(['FED', 'ECB'] as const).map(b => {
-        const f = fitted?.find(n => n.bank === b);
+        const f = fitted?.ours.next.find(n => n.bank === b);
+        const m = fitted?.market?.next.find(n => n.bank === b);
+        const split = f && m && argmax(f.probs) !== argmax(m.probs);
         return (
           <div key={b} className="rounded-xl border border-border bg-card p-4 shadow-sm">
             <div className="flex items-baseline justify-between mb-3">
@@ -49,12 +48,19 @@ export function NextDecisionCompare({ fitted, fitting }: { fitted: NextCall[] | 
               </div>
               {f && <span className="text-xs text-muted-foreground">Next decision <span className="text-foreground font-medium">{shortDate(f.date)}</span></span>}
             </div>
-            <View title="Fitted model" note="fitted on decisions since 2017, tested walk-forward · no AI" probs={f?.probs ?? null} loading={fitting}
+            <View title="Our model" note="the published index + last move, fitted on decisions since 2017 · no AI" probs={f?.probs ?? null} loading={fitting}
               empty="Not enough decided meetings to fit." />
+            <View title="Market-implied" note="6-month rate − policy rate, turned into odds on past meetings" probs={m?.probs ?? null} loading={fitting}
+              empty="Market rates could not be loaded." />
+            {split && f && m && (
+              <p className="text-[11px] rounded-md bg-prediction/10 px-2.5 py-1.5 my-1">
+                <span className="font-medium">Our model and the market disagree:</span> ours says {argmax(f.probs)} ({pct(f.probs[argmax(f.probs)])}),
+                the market {argmax(m.probs)} ({pct(m.probs[argmax(m.probs)])}).
+                {d && d.n > 0 && ` When they disagreed before, ours was right ${d.oursRight} and the market ${d.marketRight} of ${d.n} times.`}
+              </p>
+            )}
             <View title="AI model" note="Gemini reading the scores, calendar and short rates" probs={aiProbs(b)} loading={ai.isLoading}
               empty="Unavailable right now." />
-            <View title="Market pricing" note="published futures / OIS odds, found by search" probs={marketProbs(b)} loading={market.isLoading}
-              empty="No published pricing found; never estimated." />
           </div>
         );
       })}

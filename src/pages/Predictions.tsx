@@ -44,7 +44,7 @@ const Predictions = () => {
         </p>
       </div>
 
-      <NextDecisionCompare fitted={fitted?.next} fitting={fitting || !allItems} />
+      <NextDecisionCompare fitted={fitted} fitting={fitting || !allItems} />
 
       <TrackRecordPanel />
 

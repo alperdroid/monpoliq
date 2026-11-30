@@ -9,7 +9,7 @@ import {
   indexSeries, lastWordBeforeBlackout, swingVoterMap, addDays, type Item, type LatestDissent,
 } from '@/lib/edge-signals';
 import { CENTRAL_BANK_MEETINGS } from '@/data/meeting-schedule';
-import type { Probs } from '@/lib/track-record';
+import { argmax, type Probs } from '@/lib/track-record';
 
 type Bank = 'FED' | 'ECB';
 
@@ -57,13 +57,16 @@ interface Props {
   bank: Bank;
   items: Item[];
   today: string;
+  /** Our model's odds (the published index + last move). */
   odds: Probs | null | undefined;
+  /** Market-implied odds (6-month rate). */
+  marketOdds?: Probs | null;
   oddsLoading: boolean;
   dissent?: LatestDissent | null;
 }
 
 /** One bank at a glance: the published index, its trend, the next decision and the edge signals around it. */
-export function BankOutlook({ bank, items, today, odds, oddsLoading, dissent }: Props) {
+export function BankOutlook({ bank, items, today, odds, marketOdds, oddsLoading, dissent }: Props) {
   const view = useMemo(() => {
     const idx = publishedIndex(items, bank, new Date(today + 'T23:59:59Z'));
     const series = indexSeries(items, bank, addDays(today, -182), today, 7);
@@ -131,9 +134,17 @@ export function BankOutlook({ bank, items, today, odds, oddsLoading, dissent }: 
       <div className="p-4 space-y-2">
         <div className="flex items-baseline justify-between">
           <p className="text-xs font-medium">Odds at the next decision</p>
-          <span className="text-[10px] text-muted-foreground">fitted model · no AI</span>
+          <span className="text-[10px] text-muted-foreground">fitted on decisions since 2017 · no AI</span>
         </div>
-        {oddsLoading ? <Skeleton className="h-8 w-full" /> : odds ? <OddsBar probs={odds} /> : (
+        {oddsLoading ? <Skeleton className="h-8 w-full" /> : odds ? (
+          <div className="space-y-2">
+            <div><p className="text-[10px] text-muted-foreground mb-0.5">Our model · the index above + last move</p><OddsBar probs={odds} /></div>
+            {marketOdds && <div><p className="text-[10px] text-muted-foreground mb-0.5">Market-implied · 6-month rate</p><OddsBar probs={marketOdds} /></div>}
+            {marketOdds && argmax(odds) !== argmax(marketOdds) && (
+              <p className="text-[11px] rounded bg-prediction/10 px-2 py-1">Our model and the market disagree: ours says {argmax(odds)}, the market {argmax(marketOdds)}.</p>
+            )}
+          </div>
+        ) : (
           <p className="text-xs text-muted-foreground">Not enough decided meetings to fit.</p>
         )}
       </div>

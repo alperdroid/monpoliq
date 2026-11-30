@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { MeetingPrepPack } from '@/components/meetings/MeetingPrepPack';
 import { MinutesDiffCloud } from '@/components/meetings/MinutesDiffCloud';
 import { CENTRAL_BANK_MEETINGS, isMeetingPast } from '@/data/meeting-schedule';
+import { linkItemsToMeeting, toneIntoMeeting } from '@/lib/meeting-links';
 
 /** Real central bank meeting dates with verified decisions */
 const REAL_MEETINGS = CENTRAL_BANK_MEETINGS.map(meeting => ({
@@ -22,63 +23,6 @@ const REAL_MEETINGS = CENTRAL_BANK_MEETINGS.map(meeting => ({
   meeting_date: meeting.date,
   decision: meeting.decision,
 }));
-
-/** Link real sentiment items to a meeting as pre/post communications */
-function linkItemsToMeeting(
-  items: SentimentItem[],
-  bank: string,
-  meetingDate: string,
-  prevMeetingDate: string | null,
-  nextMeetingDate: string | null,
-) {
-  const bankItems = items.filter(i => i.bank === bank && !i.is_statistical);
-  const meetingTs = new Date(meetingDate).getTime();
-
-  // Pre-meeting: items between previous meeting (exclusive) and this meeting (inclusive)
-  const startDate = prevMeetingDate || '2000-01-01';
-  const pre = bankItems.filter(i => i.item_date > startDate && i.item_date <= meetingDate);
-
-  // Post-meeting: items after this meeting but before next meeting
-  const endDate = nextMeetingDate || '2099-12-31';
-  const post = bankItems.filter(i => i.item_date > meetingDate && i.item_date < endDate);
-
-  return { pre, post };
-}
-
-/** Build tone evolution from real scored items leading into a meeting */
-function buildToneEvolution(items: SentimentItem[], meetingDate: string) {
-  // Look at items in the 30 days before the meeting
-  const meetingTs = new Date(meetingDate);
-  const startTs = new Date(meetingDate);
-  startTs.setDate(startTs.getDate() - 30);
-  const startStr = startTs.toISOString().split('T')[0];
-
-  const relevant = items
-    .filter(i => !i.is_statistical && i.item_date >= startStr && i.item_date <= meetingDate && (i.label || i.reasons?.length || Number.isFinite(i.net_score)))
-    .sort((a, b) => a.item_date.localeCompare(b.item_date));
-
-  if (relevant.length === 0) return [];
-
-  // Group by date, compute running average
-  const byDate: Record<string, number[]> = {};
-  for (const item of relevant) {
-    if (!byDate[item.item_date]) byDate[item.item_date] = [];
-    byDate[item.item_date].push(item.net_score);
-  }
-
-  let runningSum = 0;
-  let runningCount = 0;
-  return Object.entries(byDate)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, scores]) => {
-      runningSum += scores.reduce((s, v) => s + v, 0);
-      runningCount += scores.length;
-      return {
-        date: date.slice(5), // MM-DD
-        tone: Math.round((runningSum / runningCount) * 1000) / 1000,
-      };
-    });
-}
 
 const MeetingCycles = () => {
   const [tagging, setTagging] = useState(false);
@@ -96,23 +40,18 @@ const MeetingCycles = () => {
         .sort((a, b) => a.meeting_date.localeCompare(b.meeting_date));
       const myIdx = sameBankMeetings.findIndex(m => m.meeting_id === meeting.meeting_id);
       const prevMeeting = myIdx > 0 ? sameBankMeetings[myIdx - 1].meeting_date : null;
-      const nextMeeting = myIdx < sameBankMeetings.length - 1 ? sameBankMeetings[myIdx + 1].meeting_date : null;
-
-      const { pre, post } = linkItemsToMeeting(allItems, meeting.bank, meeting.meeting_date, prevMeeting, nextMeeting);
-      const toneEvolution = buildToneEvolution(
-        allItems.filter(i => i.bank === meeting.bank),
-        meeting.meeting_date,
-      );
+      const { runUp, decisionDay } = linkItemsToMeeting(allItems, meeting.bank, meeting.meeting_date, prevMeeting);
+      const toneEvolution = toneIntoMeeting(allItems.filter(i => i.bank === meeting.bank), meeting.meeting_date);
 
       // Auto-switch: meeting is past if decision is set OR 5+ days have elapsed since meeting date
       const isPast = isMeetingPast({ id: meeting.meeting_id, bank: meeting.bank, date: meeting.meeting_date, label: meeting.meeting_id, decision: meeting.decision });
-      const allComms = [...pre, ...post].sort((a, b) => a.item_date.localeCompare(b.item_date));
+      const allComms = [...runUp, ...decisionDay].sort((a, b) => a.item_date.localeCompare(b.item_date));
 
       return {
         ...meeting,
         isPast,
-        preCount: pre.length,
-        postCount: post.length,
+        runUpCount: runUp.length,
+        decisionDayCount: decisionDay.length,
         allComms,
         toneEvolution,
         prevMeetingDate: prevMeeting,
@@ -197,8 +136,8 @@ function MeetingCard({ meeting, allItems }: {
     meeting_date: string;
     decision: string | null;
     isPast: boolean;
-    preCount: number;
-    postCount: number;
+    runUpCount: number;
+    decisionDayCount: number;
     allComms: SentimentItem[];
     toneEvolution: { date: string; tone: number }[];
     prevMeetingDate: string | null;
@@ -232,7 +171,7 @@ function MeetingCard({ meeting, allItems }: {
           </div>
         </div>
         <div className="text-[10px] text-muted-foreground font-mono">
-          {meeting.preCount} pre · {meeting.postCount} post
+          {meeting.runUpCount} before · {meeting.decisionDayCount} on the day
         </div>
       </div>
 
@@ -240,7 +179,7 @@ function MeetingCard({ meeting, allItems }: {
         {/* Tone Evolution Chart */}
         <div>
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2">
-            Tone Evolution (30d into meeting)
+            Tone into the meeting (30 days before)
           </p>
           {meeting.toneEvolution.length > 0 ? (
             <ResponsiveContainer width="100%" height={140}>
@@ -283,7 +222,7 @@ function MeetingCard({ meeting, allItems }: {
                 </span>
                 <div className={cn(
                   'w-1.5 h-1.5 rounded-full flex-shrink-0',
-                  item.item_date <= meeting.meeting_date ? 'bg-primary' : 'bg-signal-neutral',
+                  item.item_date < meeting.meeting_date ? 'bg-primary' : 'bg-prediction',
                 )} />
                 <span className="truncate text-foreground">{item.title}</span>
                 {item.net_score !== 0 && (
@@ -306,7 +245,7 @@ function MeetingCard({ meeting, allItems }: {
           Narrative Drift & Pivot Radar
         </p>
         <NarrativeDrift
-          items={allItems.filter(i => i.bank === meeting.bank)}
+          items={meeting.allComms}
           meetingDate={meeting.meeting_date}
           bank={meeting.bank}
           prevMeetingDate={meeting.prevMeetingDate}
