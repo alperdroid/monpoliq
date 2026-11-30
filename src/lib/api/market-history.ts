@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Published market rates for the browser: the market-history edge function (FRED, ECB Data Portal),
+// Published market rates for the browser (the fitted decision model's 6-month rates): the market-history edge function (FRED, ECB Data Portal),
 // with series an older deployment lacks, or all of them when it cannot be reached, read straight
 // from the US Treasury and the ECB (src/lib/market-history-client.ts). Nothing estimated, no AI.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -16,35 +16,40 @@ export interface MarketHistory {
   ecb: Record<string, Obs[]>;
   generated_at: string;
   error?: string;
-  /** 2-year yields since 2019 (Edge Signals: who moves first). */
-  long2y?: ByBank;
   /** 6-month rates since late 2016 (the fitted decision model). */
   short6m?: ByBank;
   /** Which series came straight from Treasury / the ECB instead of the backend. */
-  direct?: { long2y?: boolean; short6m?: boolean };
+  direct?: { short6m?: boolean };
 }
 
-export const LONG_START = '2019-01-01';
 export const SHORT_START = '2016-09-01';
 
-const has = (s?: ByBank) => !!s?.FED?.length && !!s?.ECB?.length;
-const any = (s: ByBank) => s.FED.length > 0 || s.ECB.length > 0;
+/** Both banks' series present and reaching back to `start` (an older deployment sends a shorter one). */
+const has = (s: ByBank | undefined, start: string) => {
+  const by = new Date(new Date(start + 'T00:00:00Z').getTime() + 14 * 86400000).toISOString().slice(0, 10);
+  return !!s?.FED?.length && !!s?.ECB?.length && s.FED[0].date <= by && s.ECB[0].date <= by;
+};
+/** Per bank, the series reaching further back: the backend's, or the one read directly. */
+function merge(backend: ByBank | undefined, direct: ByBank | null): { series: ByBank; usedDirect: boolean } {
+  const out: ByBank = { FED: backend?.FED ?? [], ECB: backend?.ECB ?? [] };
+  let usedDirect = false;
+  for (const b of ['FED', 'ECB'] as const) {
+    const d = direct?.[b] ?? [];
+    if (d.length && (!out[b].length || d[0].date < out[b][0].date)) { out[b] = d; usedDirect = true; }
+  }
+  return { series: out, usedDirect };
+}
 
 export async function fetchMarketHistory(): Promise<MarketHistory | null> {
   const { data, error } = await supabase.functions.invoke('market-history', { body: {} });
-  let mh: MarketHistory | null = !error && !data?.error ? (data as MarketHistory) : null;
-  const direct: MarketHistory['direct'] = {};
-  const [long2y, short6m] = await Promise.all([
-    has(mh?.long2y) ? null : fetchRates(LONG_START, '2Y'),
-    has(mh?.short6m) ? null : fetchRates(SHORT_START, '6M'),
-  ]);
-  if (!mh) {
-    if (!(long2y && any(long2y)) && !(short6m && any(short6m))) return null;
-    mh = { fed: { '2Y': long2y?.FED ?? [] }, ecb: { '2Y': long2y?.ECB ?? [] }, generated_at: new Date().toISOString() };
-  }
-  if (long2y && any(long2y)) { mh = { ...mh, long2y }; direct.long2y = true; }
-  if (short6m && any(short6m)) { mh = { ...mh, short6m }; direct.short6m = true; }
-  return { ...mh, direct };
+  const mh: MarketHistory | null = !error && !data?.error ? (data as MarketHistory) : null;
+  const short6m = merge(mh?.short6m, has(mh?.short6m, SHORT_START) ? null : await fetchRates(SHORT_START, '6M'));
+  if (!mh && !short6m.series.FED.length && !short6m.series.ECB.length) return null;
+  return {
+    ...(mh ?? { fed: {}, ecb: {}, generated_at: new Date().toISOString() }),
+    short6m: short6m.series,
+    direct: { short6m: short6m.usedDirect },
+  };
 }
 
 /** Cached for an hour and shared by every page that reads market rates. */

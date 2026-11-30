@@ -39,17 +39,17 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Market rates come from _shared/market-data.ts only: FRED (DFF, DFEDTARU, DTB3, DTB6, DGS1, DGS2; API key, else the
   public fredgraph CSV) and the ECB Data Portal (€STR, DFR, AAA spot curve). ois-curve is built from it with no AI
   (market curve vs the model's next-meeting path). Never ask a model for rates or prices.
-  market-history returns the curve (~2 years), long2y (2-year since 2019, Edge Signals) and short6m (6-month since
-  2016-09: DTB6 and AAA SR_6M, the fitted model). Browser fallback (src/lib/market-history-client.ts, loaded through
-  src/lib/api/market-history.ts) when the function cannot be reached or lacks a series: US Treasury daily par yield
-  curve (2 Yr / 6 Mo columns) and the same ECB series.
-- Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): who moves first, words or yields
-  (src/lib/tone-yield.ts: weekly tone FLOW, not the 45-day index, whose window echoes items back ~6 weeks later, read as
-  its SHIFT against the previous 8 weeks, since tone levels track yield trends at every lag; vs the 2-year yield since
-  2019 from market-history long2y; lead–lag with a chance band, checked on each half of the sample, and pushback weeks), swing-voter map, last word before the blackout, reaction elasticity, Fed→ECB lead-lag, all
-  computed from frozen scores, the roster and the calendar. Document signals (statement changes and FOMC dissents,
-  press-conference prepared vs Q&A, minutes/accounts vs presser, Beige Book districts) come from sentiment-analysis
-  mode 'text-signals' (admin; _shared/text-signals.ts) and are stored in analysis_cache 'text-signals'/'latest'.
+  market-history returns the curve (~2 years) and short6m (6-month since 2016-09: DTB6 and AAA SR_6M, the fitted
+  model). Browser fallback (src/lib/market-history-client.ts, loaded through src/lib/api/market-history.ts) when the
+  function cannot be reached or lacks the series: US Treasury daily par yield curve (6 Mo column) and the same ECB
+  series, per bank whichever reaches further back.
+- Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
+  the blackout, marginal statement tone and FOMC dissents, press-conference prepared vs Q&A (with minutes/accounts vs
+  presser), reaction elasticity and data change since the previous release, all computed from frozen scores, the roster
+  and the calendar. Document signals come from sentiment-analysis mode 'text-signals' (admin; _shared/text-signals.ts),
+  stored in analysis_cache 'text-signals'/'latest'; it still computes Beige Book districts, which the page no longer
+  shows. Removed Nov 2026 at the owner's request: who moves first (tone vs 2-year yield), Fed→ECB lead-lag, Beige Book
+  by district.
 - Speaker calibration uses baselines of UNCALIBRATED scores (rawScoreOf: raw_score when calibrated). The stored
   history is brought in line by sentiment-analysis mode 'recalibrate-history' (admin; dry run unless apply; paged), which
   also clears calibration fields left on operational rows. Speakers are keyed by surname (speakerKey(title, source)):
@@ -72,21 +72,25 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
 - Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
   Fitted decision model (src/lib/empirical-model.ts, no AI): logistic P(hike)/P(cut) fitted on every decision since
-  2017 (POLICY_CALENDAR), inputs as known the day before each meeting: comms index, rate-action anchor, last-word
-  shift, direction of the last move and the 6-month rate minus the policy rate (Fed range midpoint, ECB deposit rate;
-  dropped when the rates cannot be loaded). The data channel is not an input: its stored history starts in 2025.
-  Judged walk-forward from 2019 (each meeting from earlier meetings only), never leave-one-out, which leaks the future.
-  Exact Newton fit. Pivot/multi-horizon panels are AI estimates and say so.
+  2017 (POLICY_CALENDAR), inputs as known the day before each meeting: comms index, recent rate actions (the anchor
+  formula with a half-life the model picks from earlier meetings, ANCHOR_HALF_LIVES; settles on 60 days, the published
+  index keeps 120), last-word shift, direction of the last move and the 6-month rate minus the policy rate (Fed range
+  midpoint, ECB deposit rate; dropped when the rates cannot be loaded). The data channel is not an input: its stored
+  history starts in 2025. Judged walk-forward from 2018 (each meeting, half-life included, from earlier meetings only;
+  2017 is the first year to learn from), never leave-one-out, which leaks the future. Exact Newton fit.
+  Tested Nov 2026: the words index's own settings (tiers, decay, window, speaker cap, calibration) do not change its
+  predictive power; only the rate-action half-life did. So the published index weights stay as they are. Pivot/multi-horizon panels are AI estimates and say so.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
 - Data channel of the index (statsAggregate in BOTH scoring-weights files; decided Nov 2026): economic releases only
   (MARKET_SERIES, the FRED breakeven and 10Y-2Y spread, are left out), each series once at its latest print in the
   60-day window (latestDataPrints, dataSeriesKey), weighted by stat_weight, with no recency decay inside the window.
   Each release is scored by its LEVEL (sv thresholds / ss()). ScoreAttribution and the Statistical Data card use it.
-- Statistical surprise (_shared/consensus-surprise.ts, surpriseOf/applyTrendSurprise): each print vs the previous
-  print of its own series, scaled by that series' recent release-to-release changes; no AI. Recorded in
-  policy_dimensions.surprise and shown on Edge Signals "Data surprise" (src/lib/data-surprise.ts); it does NOT change
-  net_score or stat_weight. Older rows stored with the 0.35·level + 0.65·surprise blend are put back to their level
+- Data change (_shared/consensus-surprise.ts, surpriseOf/applyTrendSurprise; "surprise" in the code is a misnomer):
+  each print vs the previous print of its own series, scaled by that series' recent release-to-release changes; no
+  forecasts or consensus, no AI. Call it a change in anything users read, never a surprise. Recorded in
+  policy_dimensions.surprise and shown on Edge Signals "Data change since the previous release" (src/lib/data-change.ts);
+  it does NOT change net_score or stat_weight. Older rows stored with the 0.35·level + 0.65·surprise blend are put back to their level
   by sentiment-analysis mode 'restore-stat-levels' (admin; dry run unless apply).
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
   skipped by the frozen backfill, are not speaker-calibrated and do not count in speaker baselines.

@@ -4,15 +4,17 @@
 // pooled). Two L2-regularised logistic regressions on standardised inputs; P(hold) is the remainder.
 // No AI. Inputs:
 //   comms          the communications index (45-day, as published)
-//   anchor         the rate-action anchor (recent decisions, decayed)
+//   anchor         recent rate actions: each decision in 25bp steps × 0.45, halved every h days, clamped
+//                  to ±0.70 (the published anchor's formula). h is chosen from the meetings before each call
+//                  (lowest in-sample log loss among ANCHOR_HALF_LIVES); the published index keeps 120 days.
 //   lastWordShift  the last word before the blackout against the weeks before it
 //   lastMove       direction of the previous decision (+1 hike, −1 cut, 0 hold): moves come in runs
 //   shortRate      the 6-month market rate minus the policy rate (Fed: mid of the target range; ECB:
 //                  deposit rate): what markets price for the coming months. Left out when the rates
 //                  could not be loaded.
 // The data channel is not an input: its stored history starts in 2025, so it cannot be fitted on 2017–2024.
-// Judged walk-forward: every meeting from 2019 is predicted by a model fitted only on the meetings before
-// it, so the reported score is what the model would have said at the time.
+// Judged walk-forward: every meeting from 2018 (2017 is the first year to learn from) is predicted by a model
+// fitted only on the meetings before it, so the reported score is what the model would have said at the time.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { publishedIndex } from '@/lib/scoring-weights';
@@ -38,6 +40,26 @@ export interface MeetingRow {
   date: string;
   x: number[];               // in the order of the features used (FEATURES, without shortRate when no rates)
   outcome: Action | null;    // null for an undecided meeting
+  /** The anchor input at each candidate half-life (days → value); x[1] holds the published one. */
+  anchors?: Record<number, number>;
+}
+
+/** Half-lives (days) the rate-action input may take; the one that fits the earlier meetings best is used. */
+export const ANCHOR_HALF_LIVES = [30, 45, 60, 90, 120, 180] as const;
+/** The published index's anchor half-life (ANCHOR_PARAMS), used when a row has no candidates. */
+export const PUBLISHED_HALF_LIFE = 120;
+
+/** Recent rate actions as known on `asOf`: Σ bps/25 × 0.45 × 0.5^(age/h) over max(180, 2h) days, clamped to ±0.70. */
+export function rateActions(bank: Bank, asOf: string, halfLife: number): number {
+  const window = Math.max(180, 2 * halfLife);
+  let s = 0;
+  for (const m of POLICY_CALENDAR) {
+    if (m.date > asOf) break;
+    if (m.bank !== bank || typeof m.bps !== 'number') continue;
+    const age = (new Date(asOf + 'T00:00:00Z').getTime() - new Date(m.date + 'T00:00:00Z').getTime()) / 86400000;
+    if (age <= window) s += (m.bps / 25) * 0.45 * Math.pow(0.5, age / halfLife);
+  }
+  return Math.round(Math.max(-0.7, Math.min(0.7, s)) * 1000) / 1000;
 }
 
 /** Policy rate the market compares with: the Fed's target-range midpoint, the ECB's deposit rate. */
@@ -68,7 +90,31 @@ export function meetingFeatures(items: Item[], bank: Bank, meeting: { date: stri
     const r = valueAt(rates[bank], asOf);
     x.push(r == null ? 0 : Math.round((r - policyLevel(bank, asOf)) * 1000) / 1000);
   }
-  return { bank, date: meeting.date, x, outcome: typeof meeting.bps === 'number' ? actionOf(meeting.bps) : null };
+  const anchors = Object.fromEntries(ANCHOR_HALF_LIVES.map(h => [h, rateActions(bank, asOf, h)]));
+  return { bank, date: meeting.date, x, outcome: typeof meeting.bps === 'number' ? actionOf(meeting.bps) : null, anchors };
+}
+
+/** The row's inputs with the rate-action input at half-life `h` (unchanged when the row has no candidates). */
+export const inputsAt = (r: MeetingRow, h: number): number[] => {
+  const v = r.anchors?.[h];
+  if (v == null) return r.x;
+  const x = [...r.x];
+  x[1] = v;
+  return x;
+};
+
+/** The half-life whose fit explains `train` best (in-sample log loss; every candidate has the same inputs). */
+export function chooseHalfLife(train: MeetingRow[], lambda = 1): number {
+  const decided = train.filter(r => r.outcome);
+  if (!decided.some(r => r.anchors)) return PUBLISHED_HALF_LIFE;
+  let best: number = PUBLISHED_HALF_LIFE, bestLoss = Infinity;
+  for (const h of ANCHOR_HALF_LIVES) {
+    const rows = decided.map(r => ({ ...r, x: inputsAt(r, h) }));
+    const m = fitDecisionModel(rows, lambda);
+    const loss = rows.reduce((s, r) => s - Math.log(Math.max(0.01, predictDecision(m, r.x)[r.outcome!])), 0);
+    if (loss < bestLoss - 1e-9) { bestLoss = loss; best = h; }
+  }
+  return best;
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
@@ -172,10 +218,10 @@ export interface Evaluation {
   /** Mean Brier of "no change" on the same meetings. */
   brierHold: number | null;
   hitRate: number | null;
-  rows: { bank: string; date: string; outcome: Action; probs: Probs; brier: number; hit: boolean }[];
+  rows: { bank: string; date: string; outcome: Action; probs: Probs; brier: number; hit: boolean; halfLife: number }[];
 }
 
-export const WALK_FORWARD_FROM = '2019-01-01';
+export const WALK_FORWARD_FROM = '2018-01-01';
 
 /** Walk-forward: each decided meeting from `from` on predicted by a model fitted only on the meetings before it. */
 export function walkForward(rows: MeetingRow[], from = WALK_FORWARD_FROM, lambda = 1): Evaluation {
@@ -185,8 +231,9 @@ export function walkForward(rows: MeetingRow[], from = WALK_FORWARD_FROM, lambda
     if (r.date < from) continue;
     const train = decided.filter(t => t.date < r.date);
     if (train.length < 10) continue;
-    const probs = predictDecision(fitDecisionModel(train, lambda), r.x);
-    out.push({ bank: r.bank, date: r.date, outcome: r.outcome!, probs, brier: brier(probs, r.outcome!), hit: argmax(probs) === r.outcome });
+    const h = chooseHalfLife(train, lambda);
+    const probs = predictDecision(fitDecisionModel(train.map(t => ({ ...t, x: inputsAt(t, h) })), lambda), inputsAt(r, h));
+    out.push({ bank: r.bank, date: r.date, outcome: r.outcome!, probs, brier: brier(probs, r.outcome!), hit: argmax(probs) === r.outcome, halfLife: h });
   }
   const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((s, x) => s + x, 0) / xs.length * 1000) / 1000 : null);
   const moves = out.filter(r => r.outcome !== 'hold');
@@ -218,6 +265,8 @@ export interface FittedOutlook {
   withRates: boolean;
   /** Decided meetings the final model was fitted on. */
   fittedOn: number;
+  /** Half-life of the rate-action input chosen on all decided meetings (days). */
+  halfLife: number;
   drivers: ReturnType<typeof drivers>;
 }
 
@@ -228,10 +277,11 @@ export function fittedOutlook(allItems: unknown[], rates: ShortRates | null, tod
   const features = featuresUsed(r);
   const rows = POLICY_CALENDAR.filter(m => typeof m.bps === 'number').map(m => meetingFeatures(items, m.bank, m, r));
   const evaluation = walkForward(rows);
-  const model = fitDecisionModel(rows);
+  const halfLife = chooseHalfLife(rows);
+  const model = fitDecisionModel(rows.map(row => ({ ...row, x: inputsAt(row, halfLife) })));
   const next = (['FED', 'ECB'] as const).flatMap(b => {
     const m = POLICY_CALENDAR.find(x => x.bank === b && x.date > today && typeof x.bps !== 'number');
-    return m ? [{ bank: b, date: m.date, probs: predictDecision(model, meetingFeatures(items, b, m, r).x) }] : [];
+    return m ? [{ bank: b, date: m.date, probs: predictDecision(model, inputsAt(meetingFeatures(items, b, m, r), halfLife)) }] : [];
   });
-  return { evaluation, next, features, withRates: !!r, fittedOn: model.n, drivers: drivers(model, features) };
+  return { evaluation, next, features, withRates: !!r, fittedOn: model.n, halfLife, drivers: drivers(model, features) };
 }

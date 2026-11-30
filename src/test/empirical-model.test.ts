@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   fitLogit, predictLogit, fitDecisionModel, predictDecision, walkForward, meetingFeatures, ratesCover, featuresUsed, policyLevel,
-  type MeetingRow,
+  rateActions, chooseHalfLife, inputsAt, ANCHOR_HALF_LIVES, PUBLISHED_HALF_LIFE, type MeetingRow,
 } from '@/lib/empirical-model';
 import { CENTRAL_BANK_MEETINGS, DECISION_HISTORY, POLICY_CALENDAR, policyRateOn } from '@/data/meeting-schedule';
 import { currentPolicyRate } from '../../supabase/functions/_shared/scoring-weights';
@@ -96,5 +96,29 @@ describe('decision history', () => {
     expect(policyRateOn('FED', '2023-07-26')).toBe(5.5);
     expect(policyRateOn('ECB', '2023-09-14')).toBe(4);
     expect(policyRateOn('FED', '2020-03-15')).toBe(0.25);
+  });
+});
+
+describe('rate-action half-life', () => {
+  it('reads recent decisions with the anchor formula at any half-life', () => {
+    // Fed hiked 25bp on 2026-09-16; 60 days later a 60-day half-life halves it, a 120-day one does not
+    expect(rateActions('FED', '2026-11-15', 60)).toBeCloseTo(0.45 * 0.5, 2);
+    expect(rateActions('FED', '2026-11-15', 120)).toBeCloseTo(0.45 * Math.pow(0.5, 0.5), 2);
+    expect(rateActions('ECB', '2022-12-31', 60)).toBe(0.7);   // the 2022 hikes hit the clamp
+  });
+
+  it('picks the half-life whose input carries the signal, from the given meetings only', () => {
+    const rows: MeetingRow[] = Array.from({ length: 40 }, (_, i) => {
+      const signal = Math.sin(i * 1.7);
+      return {
+        bank: 'FED', date: `2020-${String((i % 12) + 1).padStart(2, '0')}-${String(1 + Math.floor(i / 12)).padStart(2, '0')}`,
+        x: [0, 0, 0, 0], outcome: signal > 0.5 ? 'hike' : signal < -0.5 ? 'cut' : 'hold',
+        // only the 60-day candidate follows the outcome
+        anchors: Object.fromEntries(ANCHOR_HALF_LIVES.map(h => [h, h === 60 ? signal : Math.cos(i * 0.9 + h)])),
+      };
+    });
+    expect(chooseHalfLife(rows)).toBe(60);
+    expect(inputsAt(rows[0], 60)[1]).toBe(rows[0].anchors![60]);
+    expect(chooseHalfLife(rows.map(({ anchors: _a, ...r }) => r))).toBe(PUBLISHED_HALF_LIFE);
   });
 });

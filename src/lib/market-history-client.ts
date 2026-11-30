@@ -1,11 +1,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Browser fallback for the market-history edge function, used only when it cannot be reached (or an
-// older deployment lacks a series): the 2-year yields behind Edge Signals and the 6-month rates the
-// fitted decision model reads. Same published data, read directly from sources that allow browser
-// requests (no AI, nothing estimated):
-//   Fed: US Treasury daily par yield curve, 2-year (FRED's DGS2) and 6-month (FRED's DGS6MO; the backend
-//        uses the 6-month bill rate DTB6, a few bp apart, so one fit never mixes the two)
-//   ECB: ECB Data Portal, AAA euro-area government spot curve, 2-year and 6-month (YC …SR_2Y / SR_6M)
+// older deployment lacks the series): the 6-month rates the fitted decision model reads. Same published
+// data, read directly from sources that allow browser requests (no AI, nothing estimated):
+//   Fed: US Treasury daily par yield curve, 6-month (FRED's DGS6MO; the backend uses the 6-month bill
+//        rate DTB6, a few bp apart, and a fit takes one or the other for a bank, never both)
+//   ECB: ECB Data Portal, AAA euro-area government spot curve, 6-month (YC …SR_6M, as the backend)
+// The 2-year column stays readable (parseTreasuryCsv's default) for any later use.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { Obs } from '@/lib/edge-signals';
@@ -85,6 +85,3 @@ export async function fetchRates(start: string, tenor: keyof typeof TENORS): Pro
     ECB: ecbCsv ? parseEcbCsv(ecbCsv) : [],
   };
 }
-
-/** 2-year yields since `start` for both banks; a bank whose source fails comes back empty. */
-export const fetchTwoYearYields = (start: string) => fetchRates(start, '2Y');

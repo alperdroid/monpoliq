@@ -12,7 +12,7 @@ export const NAV: NavSection[] = [
     label: 'Outlook',
     items: [
       { title: 'Dashboard', url: '/', icon: LayoutDashboard, hint: 'Where each bank stands and what comes next' },
-      { title: 'Edge Signals', url: '/edge', icon: Zap, hint: 'Surprise, vote and pricing signals' },
+      { title: 'Edge Signals', url: '/edge', icon: Zap, hint: 'Vote, timing and tone-change signals' },
       { title: 'Predictions', url: '/predictions', icon: TrendingUp, hint: 'Next-decision odds and their track record' },
       { title: 'Alerts', url: '/alerts', icon: Bell, hint: 'Threshold alerts on the index' },
     ],
@@ -21,7 +21,7 @@ export const NAV: NavSection[] = [
     label: 'Sources',
     items: [
       { title: 'Communications', url: '/comms', icon: MessageSquare, hint: 'Scored speeches, statements and minutes' },
-      { title: 'Statistical Data', url: '/stats', icon: BarChart3, hint: 'Data releases and their surprise' },
+      { title: 'Statistical Data', url: '/stats', icon: BarChart3, hint: 'Data releases and their change' },
       { title: 'Events', url: '/events', icon: Radio, hint: 'Every stored item, searchable' },
       { title: 'Meeting Cycles', url: '/meetings', icon: Calendar, hint: 'Calendar, decisions and each cycle\'s tone' },
     ],

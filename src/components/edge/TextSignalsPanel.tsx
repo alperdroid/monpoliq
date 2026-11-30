@@ -3,9 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
-import { FileDiff, Mic, BookOpen, ScrollText } from 'lucide-react';
+import { FileDiff, Mic, ScrollText } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { COMMITTEE_ROSTER, isCurrent, isFomcVoter } from '@/data/committee-roster';
 import { EdgeCard, signed, toneClass } from './EdgeCard';
 import { useAuth } from '@/hooks/useAuth';
 import { canRecomputeTextSignals, recomputeTextSignals } from '@/lib/api/text-signal-refresh';
@@ -14,8 +13,7 @@ interface Vote { for: number | null; against: number | null; dissenters: string 
 export interface StatementRow { bank: string; meeting: string; previous: string; url: string; level: number; marginal: number | null; added: string[]; removed: string[]; vote: Vote | null }
 interface PresserRow { bank: string; meeting: string; url: string; prepared: number | null; answers: number | null; gap: number | null; questions: number }
 interface MinutesRow { bank: string; meeting: string; published?: string; minutes: number; presser: number; gap: number }
-interface BeigeEdition { edition: string; url: string; districts: { district: string; score: number | null; n: number; url: string }[] }
-export interface TextSignals { statements: StatementRow[]; pressers: PresserRow[]; minutes_vs_presser: MinutesRow[]; beige_book: BeigeEdition[]; generated_at: string }
+export interface TextSignals { statements: StatementRow[]; pressers: PresserRow[]; minutes_vs_presser: MinutesRow[]; generated_at: string }
 
 export async function fetchTextSignals(): Promise<TextSignals | null> {
   const { data, error } = await supabase.from('analysis_cache').select('result')
@@ -42,7 +40,7 @@ function StatementChanges({ rows }: { rows: StatementRow[] }) {
   const shown = rows.filter(r => r.bank === bank).sort((a, b) => b.meeting.localeCompare(a.meeting));
   const latest = shown[0];
   return (
-    <EdgeCard icon={FileDiff} title="4 · Marginal statement tone"
+    <EdgeCard icon={FileDiff} title="3 · Marginal statement tone"
       what="Only what changed: the sentences added to and removed from each decision statement compared with the previous one, scored with the frozen scorer. Markets react to the change in wording, not to the unchanged boilerplate."
       read="How to read it: marginal tone > 0 means the new wording is more hawkish than what it replaced. Dissents come from the statement's vote; a dissent for a hike before a hike is the textbook early signal."
       right={<BankTabs bank={bank} setBank={setBank} />}>
@@ -88,7 +86,7 @@ function PresserSplit({ rows, minutes }: { rows: PresserRow[]; minutes: MinutesR
   const mins = minutes.filter(r => r.bank === bank);
   const g = avg(shown.map(r => r.gap)), mg = avg(mins.map(r => r.gap));
   return (
-    <EdgeCard icon={Mic} title="5 · Off-script: prepared remarks vs Q&A"
+    <EdgeCard icon={Mic} title="4 · Off-script: prepared remarks vs Q&A"
       what={`The ${bank === 'FED' ? 'Chair' : 'President'}'s prepared statement against their own answers in the press conference Q&A (reporters' questions removed), and the ${bank === 'FED' ? 'minutes' : 'account'} published weeks later against the press conference.`}
       read="How to read it: a Q&A gap < 0 means the answers were softer than the script. A minutes gap > 0 means the full committee record came out more hawkish than the press conference sounded — a known market mover."
       right={<BankTabs bank={bank} setBank={setBank} />}>
@@ -113,37 +111,6 @@ function PresserSplit({ rows, minutes }: { rows: PresserRow[]; minutes: MinutesR
           );
         })}
       </div>
-    </EdgeCard>
-  );
-}
-
-function BeigeBook({ editions }: { editions: BeigeEdition[] }) {
-  const [cur, prev] = editions;
-  if (!cur) return null;
-  const year = new Date().getFullYear();
-  const president = (district: string) => COMMITTEE_ROSTER.find(m => m.fedBank === district && isCurrent(m));
-  return (
-    <EdgeCard icon={BookOpen} title="7 · Beige Book by district"
-      what={`Each Reserve Bank's section of the ${cur.edition} Beige Book, scored with the frozen scorer, with the change from the ${prev?.edition ?? 'previous'} edition. Released two weeks before each FOMC meeting, it shows what each president hears from their district.`}
-      read="How to read it: a district turning hawkish (prices, wages, tight labour) leads its president's tone. The voter column marks presidents who vote this year or next."
-      right={<a href={cur.url} target="_blank" rel="noreferrer" className="text-[10px] text-muted-foreground hover:underline">Source</a>}>
-      <div className="grid grid-cols-12 gap-2 pb-1 text-[9px] uppercase tracking-wider text-muted-foreground border-b border-border">
-        <div className="col-span-3">District</div><div className="col-span-3">President</div><div className="col-span-2">Votes</div><div className="col-span-2">{cur.edition}</div><div className="col-span-2">Change</div>
-      </div>
-      {cur.districts.map(d => {
-        const p = president(d.district), before = prev?.districts.find(x => x.district === d.district)?.score ?? null;
-        const ch = d.score != null && before != null ? d.score - before : null;
-        const votes = p ? [year, year + 1].filter(y => isFomcVoter(p, y)) : [];
-        return (
-          <div key={d.district} className="grid grid-cols-12 gap-2 py-1 border-b border-border/50 text-[11px]">
-            <a className="col-span-3 hover:underline" href={d.url} target="_blank" rel="noreferrer">{d.district}</a>
-            <div className="col-span-3 truncate text-muted-foreground">{p?.name ?? '—'}</div>
-            <div className="col-span-2 font-mono text-muted-foreground">{d.district === 'New York' ? 'always' : votes.join(', ') || '—'}</div>
-            <div className={cn('col-span-2 font-mono', toneClass(d.score))}>{signed(d.score)}</div>
-            <div className={cn('col-span-2 font-mono font-semibold', toneClass(ch, 0.1))}>{signed(ch)}</div>
-          </div>
-        );
-      })}
     </EdgeCard>
   );
 }
@@ -193,7 +160,6 @@ export function TextSignalsPanel() {
               <StatementChanges rows={data.statements} />
               <PresserSplit rows={data.pressers} minutes={data.minutes_vs_presser} />
             </div>
-            <BeigeBook editions={data.beige_book} />
           </>
         )}
     </div>

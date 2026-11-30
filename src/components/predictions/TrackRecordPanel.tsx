@@ -80,7 +80,9 @@ function FittedRecord({ fitted, bank, loading }: { fitted: FittedOutlook | undef
           Logistic regressions fitted on {fitted.fittedOn} Fed and ECB decisions since 2017, on what was known the day before each meeting:
           {' '}{fitted.features.map(f => FEATURE_LABEL[f]).join(', ')}.
           {!fitted.withRates && ' Market rates could not be loaded, so this fit runs without the 6-month rate.'}
-          {' '}Walk-forward: each meeting since {fitted.evaluation.from?.slice(0, 4)} is predicted by a model fitted only on the meetings before it.
+          {' '}Recent rate actions fade with a half-life the model picks from the meetings it has seen (now {fitted.halfLife} days; the
+          published index keeps 120). Walk-forward: each meeting since {fitted.evaluation.from?.slice(0, 4)} is predicted by a model fitted
+          only on the meetings before it, half-life included; 2017 is the first year to learn from.
         </p>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">

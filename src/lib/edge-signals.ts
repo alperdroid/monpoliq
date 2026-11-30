@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Edge signals: surprise relative to expectations and who matters for the vote, built on the
+// Edge signals: who matters for the vote, the last word before a decision and how tone reacts, built on the
 // frozen scores (sentiment_items.net_score), the published index (publishedIndex), the verified
 // roster and the meeting calendar. Pure functions; tested in src/test/edge-signals.test.ts.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -69,57 +69,7 @@ export function indexSeries(items: Item[], bank: Bank, from: string, to: string,
   return out;
 }
 
-// ── 1. Tone–pricing gap ──
-
-export interface GapPoint { date: string; dTone: number; dYieldBp: number; gap: number }
-export interface GapResult {
-  points: GapPoint[];
-  latest: GapPoint | null;
-  /** corr(gap today, yield change over the next `window` days): > 0 means the gap tends to close with pricing following words. */
-  predictiveCorr: number | null;
-  /** Hit rate of the gap's sign predicting the sign of the next-window yield change, when |gap| > 1. */
-  signHitRate: number | null;
-  samples: number;
-}
-
-/**
- * Change in the comms index over `window` days vs the change in the market yield (bp) over the same days,
- * each as a z-score over the whole sample. gap = z(Δtone) − z(Δyield): > 0 means words turned more hawkish
- * than pricing did (pricing behind the committee).
- */
-export function tonePricingGap(index: IndexPoint[], yields: Obs[], window = 10): GapResult {
-  const raw: { date: string; dTone: number; dYieldBp: number; fwdBp: number | null }[] = [];
-  for (let i = window; i < index.length; i++) {
-    const a = index[i - window], b = index[i];
-    if (a.comms == null || b.comms == null) continue;
-    const y0 = valueAt(yields, a.date), y1 = valueAt(yields, b.date);
-    if (y0 == null || y1 == null) continue;
-    const yF = valueAt(yields, addDays(b.date, window));
-    const lastYield = yields.length ? yields[yields.length - 1].date : '';
-    raw.push({
-      date: b.date, dTone: b.comms - a.comms, dYieldBp: (y1 - y0) * 100,
-      fwdBp: yF != null && addDays(b.date, window) <= lastYield ? (yF - y1) * 100 : null,
-    });
-  }
-  const sT = std(raw.map(r => r.dTone)), sY = std(raw.map(r => r.dYieldBp));
-  const mT = mean(raw.map(r => r.dTone)) ?? 0, mY = mean(raw.map(r => r.dYieldBp)) ?? 0;
-  if (!sT || !sY) return { points: [], latest: null, predictiveCorr: null, signHitRate: null, samples: raw.length };
-  const points = raw.map(r => ({
-    date: r.date, dTone: r3(r.dTone)!, dYieldBp: Math.round(r.dYieldBp * 10) / 10,
-    gap: r3((r.dTone - mT) / sT - (r.dYieldBp - mY) / sY)!,
-  }));
-  const withFwd = raw.map((r, i) => ({ gap: points[i].gap, fwd: r.fwdBp })).filter(x => x.fwd != null) as { gap: number; fwd: number }[];
-  const strong = withFwd.filter(x => Math.abs(x.gap) > 1 && x.fwd !== 0);
-  return {
-    points,
-    latest: points[points.length - 1] ?? null,
-    predictiveCorr: correlation(withFwd.map(x => x.gap), withFwd.map(x => x.fwd)),
-    signHitRate: strong.length >= 5 ? r3(strong.filter(x => Math.sign(x.gap) === Math.sign(x.fwd)).length / strong.length) : null,
-    samples: withFwd.length,
-  };
-}
-
-// ── 2. Swing-voter map ──
+// ── Swing-voter map ──
 
 export interface VoterStance {
   name: string;
@@ -200,7 +150,7 @@ export function swingVoterMap(items: Item[], bank: Bank, asOf: string, windowDay
   };
 }
 
-// ── 3. Last word before the blackout ──
+// ── Last word before the blackout ──
 
 /** Start of the Fed blackout: the second Saturday before the meeting's first day (decision date − 1). */
 export function fedBlackoutStart(decisionDate: string): string {
@@ -260,7 +210,7 @@ export function lastWordHitRate(rows: LastWord[]): { hits: number; total: number
   return { hits, total: moves.length, rate: moves.length ? r3(hits / moves.length) : null };
 }
 
-// ── 6. Reaction elasticity ──
+// ── Reaction elasticity ──
 
 export interface Elasticity {
   metric: string;
@@ -300,40 +250,4 @@ export function reactionElasticity(items: Item[], bank: Bank, asOf: string, minA
     out.push({ metric, releases: pts.length, recent, earlier, change: recent != null && earlier != null ? r3(recent - earlier) : null });
   }
   return out.sort((a, b) => Math.abs(b.recent ?? 0) - Math.abs(a.recent ?? 0));
-}
-
-// ── 8. Fed → ECB lead-lag and the surprise differential ──
-
-export interface LeadLag {
-  /** corr(Fed tone change at t, ECB tone change at t + lag weeks), lags 0..maxLag. */
-  byLag: { lag: number; corr: number | null }[];
-  best: { lag: number; corr: number } | null;
-  /** Surprise = weekly comms index minus its 4-week average. EUR/USD lean = ECB surprise − Fed surprise. */
-  latest: { date: string; fedSurprise: number; ecbSurprise: number; eurusdLean: number } | null;
-}
-
-export function leadLag(fed: IndexPoint[], ecb: IndexPoint[], maxLag = 8): LeadLag {
-  const dates = fed.map(p => p.date).filter(d => ecb.some(e => e.date === d));
-  const f = dates.map(d => fed.find(p => p.date === d)!.comms), e = dates.map(d => ecb.find(p => p.date === d)!.comms);
-  const df: (number | null)[] = [], de: (number | null)[] = [];
-  for (let i = 1; i < dates.length; i++) {
-    df.push(f[i] != null && f[i - 1] != null ? f[i]! - f[i - 1]! : null);
-    de.push(e[i] != null && e[i - 1] != null ? e[i]! - e[i - 1]! : null);
-  }
-  const byLag = Array.from({ length: maxLag + 1 }, (_, lag) => {
-    const xs: number[] = [], ys: number[] = [];
-    for (let i = 0; i + lag < df.length; i++) if (df[i] != null && de[i + lag] != null) { xs.push(df[i]!); ys.push(de[i + lag]!); }
-    return { lag, corr: correlation(xs, ys) };
-  });
-  const best = byLag.filter(b => b.lag > 0 && b.corr != null).sort((a, b) => Math.abs(b.corr!) - Math.abs(a.corr!))[0] ?? null;
-  const surprise = (vals: (number | null)[], i: number) => {
-    const w = vals.slice(Math.max(0, i - 4), i).filter((v): v is number => v != null);
-    return vals[i] != null && w.length ? vals[i]! - mean(w)! : null;
-  };
-  const n = dates.length - 1;
-  const fs = n >= 0 ? surprise(f, n) : null, es = n >= 0 ? surprise(e, n) : null;
-  return {
-    byLag, best: best ? { lag: best.lag, corr: best.corr! } : null,
-    latest: fs != null && es != null ? { date: dates[n], fedSurprise: r3(fs)!, ecbSurprise: r3(es)!, eurusdLean: r3(es - fs)! } : null,
-  };
 }
