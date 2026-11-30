@@ -6,7 +6,8 @@
 //   comms          the communications index (45-day, as published)
 //   anchor         recent rate actions: each decision in 25bp steps × 0.45, halved every h days, clamped
 //                  to ±0.70 (the published anchor's formula). h is chosen from the meetings before each call
-//                  (lowest in-sample log loss among ANCHOR_HALF_LIVES); the published index keeps 120 days.
+//                  (lowest in-sample log loss among ANCHOR_HALF_LIVES); it settles on 60 days, which the
+//                  published index has used since Nov 2026 (ANCHOR_PARAMS).
 //   lastWordShift  the last word before the blackout against the weeks before it
 //   lastMove       direction of the previous decision (+1 hike, −1 cut, 0 hold): moves come in runs
 //   shortRate      the 6-month market rate minus the policy rate (Fed: mid of the target range; ECB:
@@ -17,7 +18,7 @@
 // fitted only on the meetings before it, so the reported score is what the model would have said at the time.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { publishedIndex } from '@/lib/scoring-weights';
+import { publishedIndex, ANCHOR_PARAMS } from '@/lib/scoring-weights';
 import { lastWordBeforeBlackout, addDays, valueAt, type Item, type Obs } from '@/lib/edge-signals';
 import { brier, actionOf, argmax, type Action, type Probs } from '@/lib/track-record';
 import { POLICY_CALENDAR, policyRateOn } from '@/data/meeting-schedule';
@@ -47,7 +48,7 @@ export interface MeetingRow {
 /** Half-lives (days) the rate-action input may take; the one that fits the earlier meetings best is used. */
 export const ANCHOR_HALF_LIVES = [30, 45, 60, 90, 120, 180] as const;
 /** The published index's anchor half-life (ANCHOR_PARAMS), used when a row has no candidates. */
-export const PUBLISHED_HALF_LIFE = 120;
+export const PUBLISHED_HALF_LIFE: number = ANCHOR_PARAMS.half_life_days;
 
 /** Recent rate actions as known on `asOf`: Σ bps/25 × 0.45 × 0.5^(age/h) over max(180, 2h) days, clamped to ±0.70. */
 export function rateActions(bank: Bank, asOf: string, halfLife: number): number {

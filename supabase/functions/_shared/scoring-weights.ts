@@ -67,11 +67,12 @@ export const ANCHOR_OMEGA = 0.35;
 /** Published anchor parameters — mirrored in src/lib/scoring-weights.ts. */
 export const ANCHOR_PARAMS = {
   window_days: 180,
-  half_life_days: 120,
+  // 60 days since Nov 2026 (was 120): the half-life that predicts the next decision best (src/lib/empirical-model.ts)
+  half_life_days: 60,
   score_per_25bp: 0.45,
   clamp: 0.7,
   omega: ANCHOR_OMEGA,
-  formula: 'anchor = clamp(Σ (bps/25 × 0.45 × 0.5^(age/120)), ±0.70)',
+  formula: 'anchor = clamp(Σ (bps/25 × 0.45 × 0.5^(age/60)), ±0.70)',
   calendar: '_shared/scoring-weights.ts POLICY_ACTIONS (verified decision dates)',
 } as const;
 
@@ -98,7 +99,7 @@ export interface PolicyAnchor {
 
 /**
  * Realized-action anchor: the stance implied by what the bank actually DID,
- * recency-weighted over the trailing 180 days (120d half-life). A 25bp move
+ * recency-weighted over the trailing 180 days (60d half-life). A 25bp move
  * maps to ±0.45 per 25bp before decay; the anchor is clamped to ±0.70. Each
  * contributing decision is returned so the number can be re-derived by hand.
  */

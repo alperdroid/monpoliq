@@ -10,6 +10,7 @@ import { CENTRAL_BANK_MEETINGS } from '@/data/meeting-schedule';
 import { buildTrackRecord, summarize, fromCacheRows, type MeetingRecord } from '@/lib/track-record';
 import { useFittedModel, type FittedOutlook } from '@/hooks/useFittedModel';
 import { FEATURE_LABEL } from '@/lib/empirical-model';
+import { ANCHOR_PARAMS } from '@/lib/scoring-weights';
 import { useShowMore } from '@/components/analytics/ShowMore';
 import { getCachedSentimentItems } from '@/lib/api/sentiment';
 
@@ -81,7 +82,7 @@ function FittedRecord({ fitted, bank, loading }: { fitted: FittedOutlook | undef
           {' '}{fitted.features.map(f => FEATURE_LABEL[f]).join(', ')}.
           {!fitted.withRates && ' Market rates could not be loaded, so this fit runs without the 6-month rate.'}
           {' '}Recent rate actions fade with a half-life the model picks from the meetings it has seen (now {fitted.halfLife} days; the
-          published index keeps 120). Walk-forward: each meeting since {fitted.evaluation.from?.slice(0, 4)} is predicted by a model fitted
+          published index uses {ANCHOR_PARAMS.half_life_days}). Walk-forward: each meeting since {fitted.evaluation.from?.slice(0, 4)} is predicted by a model fitted
           only on the meetings before it, half-life included; 2017 is the first year to learn from.
         </p>
       </div>

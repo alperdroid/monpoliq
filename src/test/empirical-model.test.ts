@@ -4,7 +4,8 @@ import {
   rateActions, chooseHalfLife, inputsAt, ANCHOR_HALF_LIVES, PUBLISHED_HALF_LIFE, type MeetingRow,
 } from '@/lib/empirical-model';
 import { CENTRAL_BANK_MEETINGS, DECISION_HISTORY, POLICY_CALENDAR, policyRateOn } from '@/data/meeting-schedule';
-import { currentPolicyRate } from '../../supabase/functions/_shared/scoring-weights';
+import { currentPolicyRate, ANCHOR_PARAMS as BACKEND_ANCHOR } from '../../supabase/functions/_shared/scoring-weights';
+import { ANCHOR_PARAMS } from '@/lib/scoring-weights';
 
 describe('logistic fit', () => {
   it('learns a clear separation', () => {
@@ -113,12 +114,21 @@ describe('rate-action half-life', () => {
       return {
         bank: 'FED', date: `2020-${String((i % 12) + 1).padStart(2, '0')}-${String(1 + Math.floor(i / 12)).padStart(2, '0')}`,
         x: [0, 0, 0, 0], outcome: signal > 0.5 ? 'hike' : signal < -0.5 ? 'cut' : 'hold',
-        // only the 60-day candidate follows the outcome
-        anchors: Object.fromEntries(ANCHOR_HALF_LIVES.map(h => [h, h === 60 ? signal : Math.cos(i * 0.9 + h)])),
+        // only the 90-day candidate follows the outcome (not the published 60, so a default cannot pass)
+        anchors: Object.fromEntries(ANCHOR_HALF_LIVES.map(h => [h, h === 90 ? signal : Math.cos(i * 0.9 + h)])),
       };
     });
-    expect(chooseHalfLife(rows)).toBe(60);
-    expect(inputsAt(rows[0], 60)[1]).toBe(rows[0].anchors![60]);
+    expect(chooseHalfLife(rows)).toBe(90);
+    expect(inputsAt(rows[0], 90)[1]).toBe(rows[0].anchors![90]);
     expect(chooseHalfLife(rows.map(({ anchors: _a, ...r }) => r))).toBe(PUBLISHED_HALF_LIFE);
+  });
+});
+
+describe('published anchor', () => {
+  it('is the same in the browser and the backend, with the 60-day half-life', () => {
+    const { calendar: _c1, ...front } = ANCHOR_PARAMS;
+    const { calendar: _c2, ...back } = BACKEND_ANCHOR;
+    expect(front).toEqual(back);
+    expect(ANCHOR_PARAMS.half_life_days).toBe(60);
   });
 });

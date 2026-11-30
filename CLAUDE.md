@@ -73,13 +73,12 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Prediction track record (src/lib/track-record.ts): stored predictions scored against recorded decisions.
   Fitted decision model (src/lib/empirical-model.ts, no AI): logistic P(hike)/P(cut) fitted on every decision since
   2017 (POLICY_CALENDAR), inputs as known the day before each meeting: comms index, recent rate actions (the anchor
-  formula with a half-life the model picks from earlier meetings, ANCHOR_HALF_LIVES; settles on 60 days, the published
-  index keeps 120), last-word shift, direction of the last move and the 6-month rate minus the policy rate (Fed range
+  formula with a half-life the model picks from earlier meetings, ANCHOR_HALF_LIVES; settles on 60 days), last-word shift, direction of the last move and the 6-month rate minus the policy rate (Fed range
   midpoint, ECB deposit rate; dropped when the rates cannot be loaded). The data channel is not an input: its stored
   history starts in 2025. Judged walk-forward from 2018 (each meeting, half-life included, from earlier meetings only;
   2017 is the first year to learn from), never leave-one-out, which leaks the future. Exact Newton fit.
   Tested Nov 2026: the words index's own settings (tiers, decay, window, speaker cap, calibration) do not change its
-  predictive power; only the rate-action half-life did. So the published index weights stay as they are. Pivot/multi-horizon panels are AI estimates and say so.
+  predictive power; only the rate-action half-life did, so the owner moved the published anchor to it (below). Pivot/multi-horizon panels are AI estimates and say so.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
   (verified roster with dates). Update it when a member changes; departed members keep an `until` date.
 - Data channel of the index (statsAggregate in BOTH scoring-weights files; decided Nov 2026): economic releases only
@@ -95,7 +94,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
   skipped by the frozen backfill, are not speaker-calibrated and do not count in speaker baselines.
 - Do not change weights, tiers, decay (communications), the 10% speaker cap or the policy anchor
-  (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts).
+  (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts). Exception decided by the owner, Nov 2026:
+  the anchor half-life is 60 days (was 120) in BOTH files, the value that predicted decisions best walk-forward.
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the policy anchor and the rate facts in the
   predictions prompt (currentPolicyRate()). Predictions, alerts and the Dashboard all read publishedIndex().
