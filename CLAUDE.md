@@ -39,10 +39,23 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Market rates come from _shared/market-data.ts only: FRED (DFF, DFEDTARU, DTB3, DTB6, DGS1, DGS2; API key, else the
   public fredgraph CSV) and the ECB Data Portal (€STR, DFR, AAA spot curve). ois-curve is built from it with no AI
   (market curve vs the model's next-meeting path). Never ask a model for rates or prices.
-  market-history returns the curve (~2 years) and short6m (6-month since 2016-09: DTB6 and AAA SR_6M, the fitted
-  model). Browser fallback (src/lib/market-history-client.ts, loaded through src/lib/api/market-history.ts) when the
-  function cannot be reached or lacks the series: US Treasury daily par yield curve (6 Mo column) and the same ECB
-  series, per bank whichever reaches further back.
+  market-history returns the curve (~2 years), short6m (6-month since 2016-09: DTB6 and AAA SR_6M, the fitted
+  model) and edge.ECB (AAA 3M/1Y/2Y and Euribor 6M/1Y monthly averages, dated at the month end by atMonthEnd(), since
+  2016-09: the edge signals' benchmark). Browser fallback (src/lib/market-history-client.ts, loaded through
+  src/lib/api/market-history.ts) when the function cannot be reached or lacks a series: US Treasury daily par yield
+  curve (6 Mo column), the ECB Data Portal for the ECB series.
+- Edge over market pricing, 3 and 6 months (Edge Signals panel 1; src/lib/edge-horizon.ts, no AI; asked for by the owner
+  Dec 2026): per bank, month by month since 2017, the market benchmark (all we can get, same for both horizons, not
+  picked by results: Fed bills 3M/6M + Treasuries 1Y/2Y; ECB AAA 3M–2Y + Euribor 6M/1Y; each minus the policy rate,
+  plus the published anchor) against the same plus the
+  median tone of the Board (Fed Board / ECB Executive Board only, the same people across the history) × off the lower
+  bound (offFloor: at the floor words cannot move rates). Logistic odds of a net hike/hold/cut over the horizon and ridge
+  expected bp; walk-forward from 2019 (only months whose outcome was known). Chosen from ~25 candidates (words, data
+  momentum, Sahm rule, core momentum, Baa/NFCI/VIX/CISS, equities, oil, EUR/USD, sentiment, curve slope, 2Y momentum).
+  Against the full-curve benchmark: Fed 3 months better in both 2019–22 and 2023–26 (calls and bp); Fed 6 months bp
+  better in both, calls worse after 2023; ECB better in 2023–26 (at the floor before). Against a single-tenor benchmark
+  the Fed 2023–26 calls were mixed: how much it adds moves with the benchmark. Experimental: the panel shows its record;
+  never present it as proven.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
   the blackout, marginal statement tone and FOMC dissents, press-conference prepared vs Q&A (with minutes/accounts vs
   presser), reaction elasticity and data change since the previous release, all computed from frozen scores, the roster
@@ -149,7 +162,7 @@ deno run --allow-read supabase/functions/_shared/tests/remark_sources_test.ts   
 deno run --allow-read supabase/functions/_shared/tests/source_probe_test.ts     (9/9)
 deno run --allow-read supabase/functions/_shared/tests/fed_speeches_test.ts     (32/32)
 deno run --allow-read supabase/functions/_shared/tests/bundesbank_test.ts       (14/14)
-deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      (12/12)
+deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts      (14/14)
 deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     (16/16)
 deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (8/8)

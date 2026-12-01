@@ -71,10 +71,14 @@ async function text(url: string): Promise<string | null> {
   }
 }
 
-const TENORS = { '2Y': { treasury: '2 Yr', ecb: ECB_2Y }, '6M': { treasury: '6 Mo', ecb: ECB_6M } } as const;
+const TENORS = {
+  '3M': { treasury: '3 Mo', ecb: 'YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_3M' }, '6M': { treasury: '6 Mo', ecb: ECB_6M },
+  '1Y': { treasury: '1 Yr', ecb: 'YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_1Y' }, '2Y': { treasury: '2 Yr', ecb: ECB_2Y },
+} as const;
 
 /** One tenor since `start` for both banks; a bank whose source fails comes back empty. */
-export async function fetchRates(start: string, tenor: keyof typeof TENORS): Promise<{ FED: Obs[]; ECB: Obs[] }> {
+export type RateTenor = keyof typeof TENORS;
+export async function fetchRates(start: string, tenor: RateTenor): Promise<{ FED: Obs[]; ECB: Obs[] }> {
   const first = +start.slice(0, 4), last = new Date().getUTCFullYear();
   const years = Array.from({ length: last - first + 1 }, (_, i) => first + i);
   const [ecbCsv, ...treasury] = await Promise.all([text(ecbUrl(start, TENORS[tenor].ecb)), ...years.map(y => text(treasuryUrl(y)))]);
@@ -84,4 +88,39 @@ export async function fetchRates(start: string, tenor: keyof typeof TENORS): Pro
     FED: fed.sort((a, b) => a.date.localeCompare(b.date)).filter(o => !seen.has(o.date) && !!seen.add(o.date)),
     ECB: ecbCsv ? parseEcbCsv(ecbCsv) : [],
   };
+}
+
+/** The ECB series behind the 3- and 6-month edge signals: AAA curve 3M/1Y/2Y and Euribor 6M/1Y (monthly averages). */
+export const ECB_EDGE_KEYS = {
+  '3M': 'YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_3M',
+  '1Y': 'YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_1Y',
+  '2Y': ECB_2Y,
+  EUR6M: 'FM/M.U2.EUR.RT.MM.EURIBOR6MD_.HSTA',
+  EUR1Y: 'FM/M.U2.EUR.RT.MM.EURIBOR1YD_.HSTA',
+} as const;
+export type EcbEdgeKey = keyof typeof ECB_EDGE_KEYS;
+
+/** Monthly observations ("YYYY-MM") dated at the month's last day, when the average is complete (as the backend does). */
+export const atMonthEnd = (obs: Obs[]): Obs[] => obs.map(o => {
+  const m = o.date.match(/^(\d{4})-(\d{2})$/);
+  return m ? { date: new Date(Date.UTC(+m[1], +m[2], 0)).toISOString().slice(0, 10), value: o.value } : o;
+});
+
+/** The ECB edge series since `start`, read directly from the ECB Data Portal; a series that fails comes back empty. */
+export async function fetchEcbEdgeSeries(start: string): Promise<Record<EcbEdgeKey, Obs[]>> {
+  const keys = Object.keys(ECB_EDGE_KEYS) as EcbEdgeKey[];
+  const csvs = await Promise.all(keys.map(k => text(ecbUrl(start, ECB_EDGE_KEYS[k]))));
+  return Object.fromEntries(keys.map((k, i) => [k, csvs[i] ? atMonthEnd(parseEcbCsv(csvs[i]!)) : []])) as Record<EcbEdgeKey, Obs[]>;
+}
+
+/** Fed tenors for the edge signals from the US Treasury's par yield curve, each yearly file read once (the backend uses FRED's bills and Treasuries). */
+export async function fetchFedEdgeSeries(start: string): Promise<Record<'3M' | '1Y' | '2Y', Obs[]>> {
+  const first = +start.slice(0, 4), last = new Date().getUTCFullYear();
+  const csvs = await Promise.all(Array.from({ length: last - first + 1 }, (_, i) => text(treasuryUrl(first + i))));
+  const read = (column: string) => {
+    const seen = new Set<string>();
+    return csvs.flatMap(csv => (csv ? parseTreasuryCsv(csv, column) : [])).filter(o => o.date >= start)
+      .sort((a, b) => a.date.localeCompare(b.date)).filter(o => !seen.has(o.date) && !!seen.add(o.date));
+  };
+  return { '3M': read('3 Mo'), '1Y': read('1 Yr'), '2Y': read('2 Yr') };
 }

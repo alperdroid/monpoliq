@@ -14,7 +14,7 @@ export function SwingVoterPanel({ items, asOf, fedDissent }: { items: Item[]; as
   return (
     <EdgeCard
       icon={Vote}
-      title="1 · Swing-voter map"
+      title="2 · Swing-voter map"
       what={bank === 'FED'
         ? "This year's 12 FOMC voters placed by the tone of their own communications (last 120 days, recent ones weighted more). The median voter decides; voters near the median are the swing votes."
         : 'The ECB Governing Council placed by the tone of each member\'s own communications (last 120 days). Governors\' votes rotate monthly, but all of them attend and shape the decision.'}

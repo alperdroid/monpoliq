@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/market_data_test.ts
-import { parseFredJson, parseFredCsv, parseEcbCsv, averagePathRate, valueAt, changeBp, compareWithModel, type MarketCurve } from '../market-data.ts';
+import { parseFredJson, parseFredCsv, parseEcbCsv, averagePathRate, valueAt, changeBp, compareWithModel, atMonthEnd, EURIBOR_SERIES, type MarketCurve } from '../market-data.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -33,4 +33,8 @@ check('compare: spot model = spot rate', cmp[0].model_rate === 3.88 && cmp[0].ga
 check('compare: 1Y model ≈ 3.88 + 0.125·355/365, gap +55.8bp', Math.abs((cmp[2].model_rate ?? 0) - (3.88 + 0.125 * 355 / 365)) < 0.001 && cmp[2].gap_bp === 55.8);
 check('compare: no prediction → model null', compareWithModel(curve, null, 10).every(r => r.model_rate === null && r.gap_bp === null));
 
+check('monthly averages dated at the month end (leap year too), daily dates unchanged',
+  JSON.stringify(atMonthEnd([{ date: '2024-02', value: 3.9 }, { date: '2026-11', value: 3.03 }, { date: '2026-11-27', value: 2.7 }]))
+    === '[{"date":"2024-02-29","value":3.9},{"date":"2026-11-30","value":3.03},{"date":"2026-11-27","value":2.7}]');
+check('Euribor 6M and 1Y monthly averages from the ECB Data Portal', EURIBOR_SERIES.map(s => s.id).join(' ') === 'FM/M.U2.EUR.RT.MM.EURIBOR6MD_.HSTA FM/M.U2.EUR.RT.MM.EURIBOR1YD_.HSTA');
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

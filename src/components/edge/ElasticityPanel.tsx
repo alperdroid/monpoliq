@@ -12,7 +12,7 @@ export function ElasticityPanel({ items, asOf }: { items: Item[]; asOf: string }
   return (
     <EdgeCard
       icon={Gauge}
-      title="5 · Reaction elasticity"
+      title="6 · Reaction elasticity"
       what="How far communication tone moves in the two weeks after a data release, per unit of that release's hawkish/dovish score. Rising sensitivity to a series shows the bank's reaction function shifting before rates do."
       read="How to read it: a larger number means members react more strongly to that release. 'Change' compares the last 12 months with the 12 before; a big positive change on inflation data is an early hawkish regime signal."
       right={

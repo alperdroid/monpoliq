@@ -40,7 +40,7 @@ function StatementChanges({ rows }: { rows: StatementRow[] }) {
   const shown = rows.filter(r => r.bank === bank).sort((a, b) => b.meeting.localeCompare(a.meeting));
   const latest = shown[0];
   return (
-    <EdgeCard icon={FileDiff} title="3 · Marginal statement tone"
+    <EdgeCard icon={FileDiff} title="4 · Marginal statement tone"
       what="Only what changed: the sentences added to and removed from each decision statement compared with the previous one, scored with the frozen scorer. Markets react to the change in wording, not to the unchanged boilerplate."
       read="How to read it: marginal tone > 0 means the new wording is more hawkish than what it replaced. Dissents come from the statement's vote; a dissent for a hike before a hike is the textbook early signal."
       right={<BankTabs bank={bank} setBank={setBank} />}>
@@ -86,7 +86,7 @@ function PresserSplit({ rows, minutes }: { rows: PresserRow[]; minutes: MinutesR
   const mins = minutes.filter(r => r.bank === bank);
   const g = avg(shown.map(r => r.gap)), mg = avg(mins.map(r => r.gap));
   return (
-    <EdgeCard icon={Mic} title="4 · Off-script: prepared remarks vs Q&A"
+    <EdgeCard icon={Mic} title="5 · Off-script: prepared remarks vs Q&A"
       what={`The ${bank === 'FED' ? 'Chair' : 'President'}'s prepared statement against their own answers in the press conference Q&A (reporters' questions removed), and the ${bank === 'FED' ? 'minutes' : 'account'} published weeks later against the press conference.`}
       read="How to read it: a Q&A gap < 0 means the answers were softer than the script. A minutes gap > 0 means the full committee record came out more hawkish than the press conference sounded — a known market mover."
       right={<BankTabs bank={bank} setBank={setBank} />}>

@@ -22,7 +22,7 @@ export function DataChangePanel({ items, asOf }: { items: Item[]; asOf: string }
   return (
     <EdgeCard
       icon={Gauge}
-      title="6 · Data change since the previous release"
+      title="7 · Data change since the previous release"
       what="How the latest release of each economic series differs from that series' previous release, measured against how much it usually moves from one release to the next. It is a change, not a surprise: no forecasts or consensus figures are involved. Separate from the index, which reads the level of each release: steady high inflation is hawkish for the index but shows no change here."
       read="How to read it: +1 is a release strongly hotter than the one before (higher inflation, lower unemployment), −1 strongly cooler; the headline weights each series once by importance, like the index's data channel. Market prices are left out."
       right={

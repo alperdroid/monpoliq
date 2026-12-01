@@ -31,6 +31,23 @@ export const CURVE_SERIES: Record<'FED' | 'ECB', SeriesSpec[]> = {
   ],
 };
 
+/**
+ * Euribor, monthly averages (ECB Data Portal): with the AAA 2-year rate, the market benchmark the ECB's
+ * 6-month edge signal has to beat (it priced the ECB path 6 months out better than the AAA bills).
+ */
+export const EURIBOR_SERIES: SeriesSpec[] = [
+  { tenor: '6M', id: 'FM/M.U2.EUR.RT.MM.EURIBOR6MD_.HSTA', source: 'ECB', label: 'Euribor 6M, monthly average' },
+  { tenor: '1Y', id: 'FM/M.U2.EUR.RT.MM.EURIBOR1YD_.HSTA', source: 'ECB', label: 'Euribor 1Y, monthly average' },
+];
+
+/** Monthly observations ("YYYY-MM") dated at the month's last day, when its average is complete; others unchanged. */
+export function atMonthEnd(obs: Obs[]): Obs[] {
+  return obs.map(o => {
+    const m = o.date.match(/^(\d{4})-(\d{2})$/);
+    return m ? { date: new Date(Date.UTC(+m[1], +m[2], 0)).toISOString().slice(0, 10), value: o.value } : o;
+  });
+}
+
 /** The policy rate itself (Fed: upper bound of the target range; ECB: deposit facility rate). */
 export const POLICY_SERIES: Record<'FED' | 'ECB', SeriesSpec> = {
   FED: { tenor: 'Spot', id: 'DFEDTARU', source: 'FRED', label: 'Fed funds target, upper bound' },

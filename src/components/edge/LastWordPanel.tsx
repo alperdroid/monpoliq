@@ -24,7 +24,7 @@ export function LastWordPanel({ items, asOf }: { items: Item[]; asOf: string }) 
   return (
     <EdgeCard
       icon={Hourglass}
-      title="2 · Last word before the blackout"
+      title="3 · Last word before the blackout"
       what={bank === 'FED'
         ? 'Voters\' tone in the 14 days before the Fed blackout (from the second Saturday before the meeting), against their tone in the 30 days before that. This is where guidance for the meeting gets placed.'
         : 'Governing Council tone in the 14 days before the ECB quiet period (one week before the meeting), with Lane\'s pre-meeting speeches shown separately.'}
