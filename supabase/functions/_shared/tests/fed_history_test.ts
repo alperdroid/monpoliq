@@ -1,5 +1,6 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts
-import { parseFedSpeechPage, fomcDatesFrom, fomcMeetingDocs, isFomcStatementText, fedSpeechesUrl, minutesReleaseDates, minutesReleaseFallback, minutesMeetingDate } from '../fed-history.ts';
+import { parseFedSpeechPage, fomcDatesFrom, fomcMeetingDocs, isFomcStatementText, fedSpeechesUrl, minutesReleaseDates, minutesReleaseFallback, minutesMeetingDate,
+  parseFedTestimonyPage, parseFedTestimonyFeed, testimonySpeaker, fedTestimonyUrl } from '../fed-history.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -53,5 +54,24 @@ check('statement check: unscheduled notation votes count (23 Mar 2020)', isFomcS
 check('statement check: an implementation note is not a statement (11 Oct 2019)', !isFomcStatementText('the Committee approved by notation vote completed on October 11, 2019 the following steps'));
 check('statement check: a facility announcement is not a statement', !isFomcStatementText('The Federal Reserve on Tuesday announced the establishment of a temporary repurchase agreement facility for foreign and international monetary authorities'));
 check('year page URL', fedSpeechesUrl(2019) === 'https://www.federalreserve.gov/newsevents/2019-speeches.htm');
+
+// Board testimony, as served by /newsevents/2022-testimony.htm: Board members only, "Name: Title"
+const testimony = `<time>3/2/2022</time></div><div class="eventlist__event"><p><a href="/newsevents/testimony/powell20220302a.htm"><em>Semiannual Monetary Policy Report to the Congress</em></a></p>
+  <p class="news__speaker">Chair Pro Tempore Jerome H. Powell</p><p>Before the Committee on Financial Services</p></div>
+<time>11/20/2019</time></div><div class="eventlist__event"><p><a href="/newsevents/testimony/lindo20191120a.htm"><em>Minority Depository Institutions</em></a></p>
+  <p class="news__speaker">Arthur Lindo, Deputy Director, Division of Supervision and Regulation</p></div>
+<time>11/15/2022</time></div><div class="eventlist__event"><p><a href="/newsevents/testimony/barr20221115a.htm"><em>Supervision and Regulation</em></a></p>
+  <p class="news__speaker">Vice Chair for Supervision Michael S. Barr</p></div>`;
+const tm = parseFedTestimonyPage(testimony);
+check('testimony: Board members kept as "Name: Title", staff left out', tm.length === 2 && tm[0].title === 'Jerome H. Powell: Semiannual Monetary Policy Report to the Congress'
+  && tm[0].date === '2022-03-02' && tm[0].source === 'Fed Testimony' && tm[1].title === 'Michael S. Barr: Supervision and Regulation', JSON.stringify(tm.map(t => t.title)));
+const feed = `<item><title><![CDATA[Warsh, Semiannual Monetary Policy Report to the Congress]]></title><link><![CDATA[https://www.federalreserve.gov/newsevents/testimony/warsh20260714a.htm]]></link></item>
+<item><title><![CDATA[Guynn, Innovation]]></title><link><![CDATA[https://www.federalreserve.gov/newsevents/testimony/guynn20260326a.htm]]></link></item>`;
+const fd = parseFedTestimonyFeed(feed);
+check('testimony feed (this year): date from the URL, title without the surname', fd.length === 2 && fd[0].date === '2026-07-14' && fd[0].title === 'Semiannual Monetary Policy Report to the Congress');
+check('testimony page: a Board member (bio link) is named, staff are not',
+  testimonySpeaker('<p class="speaker">\n <a href="/aboutthefed/bios/board/warsh.htm">Chairman Kevin Warsh</a></p>') === 'Kevin Warsh'
+  && testimonySpeaker('<p class="speaker">\n Mark Guynn, Senior Associate Director</p>') === null
+  && fedTestimonyUrl(2019) === 'https://www.federalreserve.gov/newsevents/2019-testimony.htm');
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

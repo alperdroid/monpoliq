@@ -18,6 +18,8 @@ import { unknownModeError, KNOWN_MODES } from '../_shared/modes.ts';
 import { EUROSTAT_SERIES, eurostatUrl, eurostatPage, parseJsonStat, approxRelease } from '../_shared/eurostat-history.ts';
 import { BIS_HISTORY_FIRST_YEAR, BIS_HISTORY_SOURCE, bisArchiveUrl, unzipFirst, bisRows, bisHistoryEntries } from '../_shared/bis-history.ts';
 import { edgeCallRow, EDGE_CALL_TYPE } from '../_shared/edge-calls.ts';
+import { FRASER_SOURCE, FRASER_FIRST_YEAR, fraserEntries, fraserTitle, type FraserItem } from '../_shared/fraser-history.ts';
+import FRASER_INDEX from '../_shared/fraser_index.json' with { type: 'json' };
 import {
   statementDelta, fomcVote, fomcDissents, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
   BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
@@ -36,6 +38,7 @@ import {
 } from '../_shared/ecb-history.ts';
 import {
   FED_HISTORY_FIRST_YEAR, fedSpeechesUrl, fomcHistoricalUrl, FOMC_CALENDARS_URL, parseFedSpeechPage, fomcDatesFrom,
+  fedTestimonyUrl, parseFedTestimonyPage, parseFedTestimonyFeed, testimonySpeaker, FED_TESTIMONY_FEED,
   fomcMeetingDocs, isFomcStatementText, minutesReleaseDates, minutesReleaseFallback, minutesMeetingDate,
 } from '../_shared/fed-history.ts';
 import { bisArchiveTargets, REGIONAL_FED_TARGETS, feedLinks, speechLinks, linkDate, dateRange, type ProbeTarget } from '../_shared/source-probe.ts';
@@ -3090,6 +3093,16 @@ async function bisHistoryList(bank: 'FED' | 'ECB', year: number, notes: string[]
   return kept.map(e => ({ kind: 'member speech', date: e.date, title: e.title, source: BIS_HISTORY_SOURCE, url: e.url, text: e.text }));
 }
 
+// Regional Reserve Bank presidents' speeches (voting years, in office; New York comes from BIS), listed in the
+// FRASER index built offline (scripts/build-fraser-index.ts): the plain-text copy, else the PDF.
+function fraserHistoryList(year: number, notes: string[]): HistEntry[] {
+  const index = (FRASER_INDEX as { built: string; items: FraserItem[] });
+  const entries = fraserEntries(index.items, year);
+  notes.push(`FRASER index built ${index.built}: ${entries.length} speeches by voting presidents in ${year}`);
+  return entries.map(it => ({ kind: 'member speech', date: it.date, title: fraserTitle(it), source: FRASER_SOURCE,
+    url: it.text_url || it.pdf_url!, ...(it.text_url && it.pdf_url ? { altUrl: it.pdf_url } : {}) }));
+}
+
 async function ecbHistoryEntries(year: number, notes: string[]): Promise<HistEntry[]> {
   const today = new Date().toISOString().slice(0, 10);
   const kinds: EcbKind[] = year <= ECB_SPEECH_INDEX_LAST_YEAR
@@ -3129,12 +3142,26 @@ async function ecbHistoryEntries(year: number, notes: string[]): Promise<HistEnt
 async function fedHistoryEntries(year: number, notes: string[]): Promise<HistEntry[]> {
   const today = new Date().toISOString().slice(0, 10);
   const entries: HistEntry[] = [];
-  const [speeches, hist, cal] = await Promise.all([
-    sf(fedSpeechesUrl(year), 20000), sf(fomcHistoricalUrl(year), 20000), sf(FOMC_CALENDARS_URL, 20000),
+  const [speeches, testimony, hist, cal] = await Promise.all([
+    sf(fedSpeechesUrl(year), 20000), sf(fedTestimonyUrl(year), 20000), sf(fomcHistoricalUrl(year), 20000), sf(FOMC_CALENDARS_URL, 20000),
   ]);
   if (speeches && speeches.ok) {
     for (const e of parseFedSpeechPage(await speeches.text())) if (e.date <= today && e.date.startsWith(String(year))) entries.push(e);
   } else notes.push(`speeches page unavailable (${speeches?.status ?? 'no answer'})`);
+  // Board members' testimony to Congress (the Chair's semiannual testimony among it)
+  if (testimony && testimony.ok) {
+    for (const e of parseFedTestimonyPage(await testimony.text())) if (e.date <= today && e.date.startsWith(String(year))) entries.push(e);
+  } else if (year === new Date().getUTCFullYear()) {
+    // this year's page is not published yet: the feed, keeping only Board members (their page links a Board biography)
+    const feed = await sf(FED_TESTIMONY_FEED, 20000);
+    const cands = feed && feed.ok ? parseFedTestimonyFeed(await feed.text()).filter(c => c.date.startsWith(String(year)) && c.date <= today) : [];
+    for (const c of cands) {
+      const page = await sf(c.url, 20000);
+      const name = page && page.ok ? testimonySpeaker(await page.text()) : null;
+      if (name) entries.push({ kind: 'testimony', date: c.date, title: `${name}: ${c.title}`, source: 'Fed Testimony', url: c.url });
+    }
+    if (!feed || !feed.ok) notes.push('testimony feed unavailable');
+  } else notes.push(`testimony page unavailable (${testimony?.status ?? 'no answer'})`);
   // meetings: the historical page (published ~5 years on), else the calendars page; minutes dated at release
   const dates = new Set<string>();
   let released: Record<string, string> = {};
@@ -3168,15 +3195,18 @@ async function loadCommKeys(bank: 'FED' | 'ECB', sbUrl: string, sbKey: string): 
 const dayDiff = (a: string, b: string) => Math.abs(new Date(a).getTime() - new Date(b).getTime()) / 86400000;
 
 async function backfillHistory(bank: 'FED' | 'ECB', year: number, sbUrl: string, sbKey: string, apply: boolean, offset = 0, limit = 10,
-  from: 'site' | 'bis' = 'site') {
-  const first = from === 'bis' ? BIS_HISTORY_FIRST_YEAR : bank === 'ECB' ? ECB_HISTORY_FIRST_YEAR : FED_HISTORY_FIRST_YEAR;
+  from: 'site' | 'bis' | 'fraser' = 'site') {
+  if (from === 'fraser' && bank !== 'FED') throw new Error('FRASER history is for the Fed');
+  const first = from === 'bis' ? BIS_HISTORY_FIRST_YEAR : from === 'fraser' ? FRASER_FIRST_YEAR
+    : bank === 'ECB' ? ECB_HISTORY_FIRST_YEAR : FED_HISTORY_FIRST_YEAR;
   if (!Number.isInteger(year) || year < first || year > new Date().getUTCFullYear()) {
     throw new Error(`year must be between ${first} and this year`);
   }
-  const tag = from === 'bis' ? 'backfill:bis-history' : `backfill:${bank.toLowerCase()}-history`;
+  const tag = from === 'site' ? `backfill:${bank.toLowerCase()}-history` : `backfill:${from}-history`;
   const notes: string[] = [];
   const [listed, stored] = await Promise.all([
-    from === 'bis' ? bisHistoryList(bank, year, notes, sbUrl, sbKey) : bank === 'ECB' ? ecbHistoryEntries(year, notes) : fedHistoryEntries(year, notes),
+    from === 'bis' ? bisHistoryList(bank, year, notes, sbUrl, sbKey) : from === 'fraser' ? Promise.resolve(fraserHistoryList(year, notes))
+      : bank === 'ECB' ? ecbHistoryEntries(year, notes) : fedHistoryEntries(year, notes),
     loadCommKeys(bank, sbUrl, sbKey),
   ]);
   const entries = listed.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
@@ -3273,7 +3303,7 @@ async function backfillHistory(bank: 'FED' | 'ECB', year: number, sbUrl: string,
   }
   rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   return {
-    mode: from === 'bis' ? 'backfill-bis-history' : `backfill-${bank.toLowerCase()}-history`, bank, year, apply, notes, by_kind: byKind,
+    mode: from === 'site' ? `backfill-${bank.toLowerCase()}-history` : `backfill-${from}-history`, bank, year, apply, notes, by_kind: byKind,
     listed: entries.length, already_stored: entries.length - todo.length, to_add: todo.length,
     offset, next_offset: apply && offset + limit < entries.length ? offset + limit : null,
     saved, rows,
@@ -3391,7 +3421,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'record-edge-calls'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -3438,6 +3468,16 @@ Deno.serve(async (req) => {
       try {
         const out = await backfillHistory(bank === 'FED' ? 'FED' : 'ECB', Number(body.year), sbUrl, sbKey,
           body.apply === true, Number(body.offset) || 0, Math.min(Number(body.limit) || 25, 40), 'bis');
+        return new Response(JSON.stringify(out), { headers: { ...CH, 'Content-Type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
+      }
+    }
+    //   { "mode": "backfill-fraser-history", "year": 2019, "apply": false, "offset": 0 }   (Reserve Bank presidents, voting years)
+    if (body.mode === 'backfill-fraser-history') {
+      try {
+        const out = await backfillHistory('FED', Number(body.year), sbUrl, sbKey,
+          body.apply === true, Number(body.offset) || 0, Math.min(Number(body.limit) || 15, 25), 'fraser');
         return new Response(JSON.stringify(out), { headers: { ...CH, 'Content-Type': 'application/json' } });
       } catch (e) {
         return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });

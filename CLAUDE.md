@@ -62,10 +62,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   never change how calls are computed under that version; a change is edge-v2. Each month end from Nov 2026 is recorded
   once (monthEndCall: data dated up to that day, fits on months whose outcome was known) by sentiment-analysis mode
   'record-edge-calls' (admin; _shared/edge-calls.ts; analysis_cache 'edge-call', "<version>:<asOf>", write-once, never
-  edited or deleted), sent automatically when an admin opens Edge Signals or Predictions, once the governors' BIS
-  history is loaded and the rates come from the backend (never from the browser's fallback reads). scoreRecorded() judges them when the horizon passes: that live record is the real test. Recorded
+  edited or deleted), sent automatically when an admin opens Edge Signals or Predictions, once the governors' (BIS) and
+  presidents' (FRASER) history is loaded (votersHistoryMissing) and the rates come from the backend (never from the browser's fallback reads). scoreRecorded() judges them when the horizon passes: that live record is the real test. Recorded
   alongside: market alone, + Board median (the model), + voters' median (every rate-setter; a second try, Dec 2026:
-  Fed sized moves slightly better, ECB worse). Tried and not adopted: Treasuries net of the term premium (NY Fed ACM,
+  Fed sized moves slightly better, calls worse, also with the FRASER presidents; ECB worse). Tried and not adopted: Treasuries net of the term premium (NY Fed ACM,
   Kim–Wright on FRED) as the Fed benchmark; the market alone scored worse with them, so the plain curve stays. Shown on
   Edge Signals and on Predictions ("where we claim an edge"): at the next meeting the market is the better guide.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
@@ -91,8 +91,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   Board speeches from /newsevents/<year>-speeches.htm (live "Surname, Title" form) and, per FOMC meeting
   (fomchistorical<year> / fomccalendars), the statement, minutes and press-conference transcript at the live URLs.
   A "monetary…a" page counts as an FOMC statement only if it records the vote (isFomcStatementText), else a facility
-  or strategy release would be read as a hold. SEP tables and regional presidents are not backfilled. Rows tagged
-  backfill:fed-history. Former Board members are in the roster with since/until (since = joined the committee).
+  or strategy release would be read as a hold. It also reads Board members' testimony to Congress (/newsevents/<year>-
+  testimony.htm, parseFedTestimonyPage; this year from the testimony feed, kept only when the page's speaker links a Board
+  biography: staff are left out), as "Name: Title", source 'Fed Testimony'. SEP tables are not backfilled; regional
+  presidents come from BIS (New York) and FRASER (below). Rows tagged backfill:fed-history. Former Board members are in
+  the roster with since/until (since = joined the committee).
 - The other rate-setters' history (2017 on) comes from mode 'backfill-bis-history' (bank, year; same routine,
   backfillHistory(..., 'bis'); _shared/bis-history.ts): the BIS central bankers' speeches archive, one zip per year with
   the texts. Taken by the speaker's own role (rolePhrase: not "former", not "at time of speaking Deputy"), as in the live
@@ -101,6 +104,16 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   have no archive we can read. Source 'Member Speech (BIS)', rows tagged backfill:bis-history; Bundesbank speeches with an
   English Bundesbank copy stay with the Bundesbank feed. Former governors are in the roster with since/until; a member who
   changed role (Lane, Vujčić, Williams) has one entry per role, the earlier listed first.
+- The other Reserve Bank presidents (2017 on) come from mode 'backfill-fraser-history' (year; same routine, 'fraser';
+  _shared/fraser-history.ts): FRASER's "Statements and Speeches of <president>" collections, read from the plain-text copy
+  (else the PDF). Only voters: in office (FRASER_COLLECTIONS since/until) and in a year their bank votes (countsOn); New
+  York is left to BIS; non-voting presidents stay out (owner, Dec 2026). FRASER lists items only through page scripts and
+  per-item metadata (~1,000 requests), so the kept items are indexed offline: scripts/build-fraser-index.ts writes
+  _shared/fraser_index.json (287 speeches, Dec 2026; rerun it to pick up FRASER's later additions, which lag by months).
+  Not found without FRASER's API key: Bullard, Kashkari, Schmid. Source 'Member Speech (FRASER)', rows tagged
+  backfill:fraser-history. src/test/fraser-roster.test.ts checks the roster gives every indexed speech to its president, as a
+  voter on the day. After all backfills the Fed has ~110–180 communications a year against ~230–430 for the ECB: the FOMC
+  has 12 voters, the Governing Council 26.
 - dissent_history (FED) is rebuilt from the FOMC statements by sentiment-analysis mode 'rebuild-dissents' (admin; dry run
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
 - Prediction track record (src/lib/track-record.ts): stored AI predictions scored against recorded decisions (no longer
@@ -191,7 +204,8 @@ deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (8/8)
 deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (18/18)
 deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (23/23)
-deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (17/17)
+deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (20/20)
 deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (13/13)
+deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (10/10)

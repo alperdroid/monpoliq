@@ -14,10 +14,11 @@ export const FED_HISTORY_FIRST_YEAR = 2017;
 const FED = 'https://www.federalreserve.gov';
 
 export const fedSpeechesUrl = (year: number) => `${FED}/newsevents/${year}-speeches.htm`;
+export const fedTestimonyUrl = (year: number) => `${FED}/newsevents/${year}-testimony.htm`;
 export const fomcHistoricalUrl = (year: number) => `${FED}/monetarypolicy/fomchistorical${year}.htm`;
 export const FOMC_CALENDARS_URL = `${FED}/monetarypolicy/fomccalendars.htm`;
 
-export type FedKind = 'speech' | 'statement' | 'minutes' | 'presser';
+export type FedKind = 'speech' | 'testimony' | 'statement' | 'minutes' | 'presser';
 export interface FedEntry {
   kind: FedKind; date: string; title: string; source: string; url: string;
   /** Second place to read the text when the first is missing or unreadable (press conference HTML page). */
@@ -52,6 +53,61 @@ export function parseFedSpeechPage(html: string): FedEntry[] {
     out.push({ kind: 'speech', date, title: `${surname}, ${title}`, source: 'Fed Speech', url });
   }
   return out.sort((x, y) => x.date.localeCompare(y.date) || x.url.localeCompare(y.url));
+}
+
+const BOARD_ROLE = /^(?:Chair(?:man)?(?:\s+Pro\s+Tempore)?|Vice\s+Chair(?:man)?(?:\s+for\s+Supervision)?|Governor)\s+/;
+export const FED_TESTIMONY_FEED = `${FED}/feeds/testimony.xml`;
+
+/**
+ * Board members' congressional testimony on a year page (the Chair's semiannual testimony among it), as
+ * "Name: Title" (source 'Fed Testimony'). Staff testimony is left out: only the Chair, Vice Chairs and Governors.
+ */
+export function parseFedTestimonyPage(html: string): FedEntry[] {
+  const out: FedEntry[] = [];
+  const seen = new Set<string>();
+  for (const block of html.split(/<time>/).slice(1)) {
+    const t = block.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})<\/time>/);
+    const a = block.match(/<a href="(\/newsevents\/testimony\/[a-z]+(\d{8})[a-z]?\.htm)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!a) continue;
+    const url = FED + a[1];
+    if (seen.has(url)) continue;
+    const speaker = decodeHtml(block.match(/<p class="news__speaker">([\s\S]*?)<\/p>/)?.[1] ?? '');
+    if (!BOARD_ROLE.test(speaker)) continue;
+    seen.add(url);
+    const name = speaker.replace(BOARD_ROLE, '').trim();
+    const title = decodeHtml(a[3]);
+    const date = /^\d{8}$/.test(a[2]) ? iso(a[2]) : t ? `${t[3]}-${t[1].padStart(2, '0')}-${t[2].padStart(2, '0')}` : '';
+    if (!title || !name || !date) continue;
+    out.push({ kind: 'testimony', date, title: `${name}: ${title}`, source: 'Fed Testimony', url });
+  }
+  return out.sort((x, y) => x.date.localeCompare(y.date) || x.url.localeCompare(y.url));
+}
+
+/**
+ * The current year has no year page yet: its testimony comes from the feed ("Surname, Title"), staff included,
+ * so each candidate is kept only if its page names a Board member (testimonySpeaker).
+ */
+export function parseFedTestimonyFeed(xml: string): { date: string; title: string; url: string }[] {
+  const out: { date: string; title: string; url: string }[] = [];
+  for (const it of xml.match(/<item>[\s\S]*?<\/item>/g) ?? []) {
+    const cdata = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+    const link = cdata(it.match(/<link>([\s\S]*?)<\/link>/)?.[1] ?? '');
+    const m = link.match(/\/newsevents\/testimony\/[a-z]+(\d{8})[a-z]?\.htm$/);
+    if (!m) continue;
+    const raw = decodeHtml(cdata(it.match(/<title>([\s\S]*?)<\/title>/)?.[1] ?? ''));
+    const title = raw.includes(', ') ? raw.slice(raw.indexOf(', ') + 2) : raw;
+    out.push({ date: iso(m[1]), title, url: link.startsWith('http') ? link : FED + link });
+  }
+  return out;
+}
+
+/** "Kevin Warsh" when a testimony page's speaker line links to a Board member's biography; else null (staff). */
+export function testimonySpeaker(html: string): string | null {
+  const block = html.match(/<p class="speaker">([\s\S]*?)<\/p>/)?.[1] ?? '';
+  const a = block.match(/<a href="\/aboutthefed\/bios\/board\/[^"]+"[^>]*>([\s\S]*?)<\/a>/);
+  if (!a) return null;
+  const name = decodeHtml(a[1]).replace(BOARD_ROLE, '').trim();
+  return name || null;
 }
 
 /** FOMC decision dates (YYYYMMDD) linked from a historical-year or calendars page. */

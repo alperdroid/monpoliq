@@ -17,11 +17,18 @@ export function edgeRates(mh: MarketHistory | null | undefined): EdgeRates | nul
 }
 
 /**
- * The voters' median needs the governors' history (BIS archive, Admin → history, source BIS): without it the
- * recorded voters' variant would be fitted on a history with almost no governors. Recording waits for it.
+ * The voters' median needs the other rate-setters' history (Admin → history): the euro-area governors (source BIS
+ * archive) and the Reserve Bank presidents (source FRASER). Without it the recorded voters' variant would be fitted
+ * on a history with almost none of them, so recording waits; returns what is still missing, or null.
  */
-export function governorsHistoryLoaded(items: Item[]): boolean {
-  return items.filter(i => i.bank === 'ECB' && (i as { source?: string }).source === 'Member Speech (BIS)' && i.item_date < '2025-01-01').length >= 100;
+export function votersHistoryMissing(items: Item[]): string | null {
+  const before2025 = (bank: string, source: string) =>
+    items.filter(i => i.bank === bank && (i as { source?: string }).source === source && i.item_date < '2025-01-01').length;
+  const missing = [
+    before2025('ECB', 'Member Speech (BIS)') < 100 ? 'the governors’ history (Admin → history, ECB, source BIS archive)' : null,
+    before2025('FED', 'Member Speech (FRASER)') < 100 ? 'the Reserve Bank presidents’ history (Admin → history, Fed, source FRASER)' : null,
+  ].filter(Boolean);
+  return missing.length ? `${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not loaded yet` : null;
 }
 
 /** Both banks' 3- and 6-month edge signals, computed once per data load. */
@@ -59,7 +66,8 @@ function useRecordedEdgeCalls(items: Item[] | undefined, rates: EdgeRates | null
   const have = new Set(calls.map(c => `${c.bank}:${c.asOf}`));
   const missing = callMonths(today).flatMap(asOf => (['FED', 'ECB'] as const).filter(b => !have.has(`${b}:${asOf}`)).map(bank => ({ bank, asOf })));
   const admin = useQuery({ queryKey: ['edge-can-record'], queryFn: canRecordCalls, enabled: stored.isSuccess && missing.length > 0, staleTime: Infinity });
-  const historyReady = !!items?.length && governorsHistoryLoaded(items);
+  const historyMissing = items?.length ? votersHistoryMissing(items) : 'communications not loaded';
+  const historyReady = !historyMissing;
   const tried = useRef(new Set<string>());
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -86,7 +94,7 @@ function useRecordedEdgeCalls(items: Item[] | undefined, rates: EdgeRates | null
     outcomes: scoreRecorded(calls, today),
     missing,
     waiting: !missing.length ? null
-      : !historyReady ? 'the governors’ history (Admin → history, source BIS archive) is not loaded yet'
+      : historyMissing ? historyMissing
       : rates && !fromBackend ? 'market rates are coming from the browser’s fallback, not the backend: redeploy the edge functions'
       : null,
     error,
