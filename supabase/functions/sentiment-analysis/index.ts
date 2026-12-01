@@ -16,6 +16,8 @@ import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
 import { aiChatCompletions } from '../_shared/ai.ts';
 import { unknownModeError, KNOWN_MODES } from '../_shared/modes.ts';
 import { EUROSTAT_SERIES, eurostatUrl, eurostatPage, parseJsonStat, approxRelease } from '../_shared/eurostat-history.ts';
+import { BIS_HISTORY_FIRST_YEAR, BIS_HISTORY_SOURCE, bisArchiveUrl, unzipFirst, bisRows, bisHistoryEntries } from '../_shared/bis-history.ts';
+import { edgeCallRow, EDGE_CALL_TYPE } from '../_shared/edge-calls.ts';
 import {
   statementDelta, fomcVote, fomcDissents, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
   BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
@@ -3065,6 +3067,29 @@ interface HistEntry {
   altUrl?: string;      // second place to read it (FOMC press conference HTML page)
 }
 
+// Rate-setters' speeches from the BIS archive (euro-area governors; the New York Fed president): one zip per
+// year with the texts (_shared/bis-history.ts). The Bundesbank President's speeches the Bundesbank published
+// in English are left to the Bundesbank feed, as in the live path.
+async function bisHistoryList(bank: 'FED' | 'ECB', year: number, notes: string[], sbUrl: string, sbKey: string): Promise<HistEntry[]> {
+  const r = await sf(bisArchiveUrl(year), 60000);
+  if (!r || !r.ok) { notes.push(`BIS archive ${year}: ${r ? 'HTTP ' + r.status : 'unreachable'}`); return []; }
+  const rows = bisRows(new TextDecoder().decode(await unzipFirst(new Uint8Array(await r.arrayBuffer()))));
+  const { entries, skipped } = bisHistoryEntries(rows, bank, year);
+  const why: Record<string, number> = {};
+  for (const k of skipped) why[k.status] = (why[k.status] ?? 0) + 1;
+  for (const [k, n] of Object.entries(why)) notes.push(`${n} left out: ${k}`);
+  let bb: { title: string; item_date: string }[] = [];
+  if (bank === 'ECB' && entries.some(e => /bundesbank/i.test(e.institution))) {
+    const q = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=title,item_date&bank=eq.ECB&source=eq.${encodeURIComponent(BUNDESBANK_SOURCE)}&limit=5000`,
+      { headers: { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey } });
+    if (q.ok) bb = (await q.json()).filter((x: { title: string }) => !isGerman(x.title, ''));
+  }
+  const kept = entries.filter(e => !(/bundesbank/i.test(e.institution)
+    && bb.some(b => sameTitle(b.title, e.title) && dayDiff(b.item_date, e.date) <= 7)));
+  if (kept.length < entries.length) notes.push(`${entries.length - kept.length} left out: English copy already from the Bundesbank feed`);
+  return kept.map(e => ({ kind: 'member speech', date: e.date, title: e.title, source: BIS_HISTORY_SOURCE, url: e.url, text: e.text }));
+}
+
 async function ecbHistoryEntries(year: number, notes: string[]): Promise<HistEntry[]> {
   const today = new Date().toISOString().slice(0, 10);
   const kinds: EcbKind[] = year <= ECB_SPEECH_INDEX_LAST_YEAR
@@ -3142,15 +3167,16 @@ async function loadCommKeys(bank: 'FED' | 'ECB', sbUrl: string, sbKey: string): 
 
 const dayDiff = (a: string, b: string) => Math.abs(new Date(a).getTime() - new Date(b).getTime()) / 86400000;
 
-async function backfillHistory(bank: 'FED' | 'ECB', year: number, sbUrl: string, sbKey: string, apply: boolean, offset = 0, limit = 10) {
-  const first = bank === 'ECB' ? ECB_HISTORY_FIRST_YEAR : FED_HISTORY_FIRST_YEAR;
+async function backfillHistory(bank: 'FED' | 'ECB', year: number, sbUrl: string, sbKey: string, apply: boolean, offset = 0, limit = 10,
+  from: 'site' | 'bis' = 'site') {
+  const first = from === 'bis' ? BIS_HISTORY_FIRST_YEAR : bank === 'ECB' ? ECB_HISTORY_FIRST_YEAR : FED_HISTORY_FIRST_YEAR;
   if (!Number.isInteger(year) || year < first || year > new Date().getUTCFullYear()) {
     throw new Error(`year must be between ${first} and this year`);
   }
-  const tag = `backfill:${bank.toLowerCase()}-history`;
+  const tag = from === 'bis' ? 'backfill:bis-history' : `backfill:${bank.toLowerCase()}-history`;
   const notes: string[] = [];
   const [listed, stored] = await Promise.all([
-    bank === 'ECB' ? ecbHistoryEntries(year, notes) : fedHistoryEntries(year, notes),
+    from === 'bis' ? bisHistoryList(bank, year, notes, sbUrl, sbKey) : bank === 'ECB' ? ecbHistoryEntries(year, notes) : fedHistoryEntries(year, notes),
     loadCommKeys(bank, sbUrl, sbKey),
   ]);
   const entries = listed.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
@@ -3247,7 +3273,7 @@ async function backfillHistory(bank: 'FED' | 'ECB', year: number, sbUrl: string,
   }
   rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   return {
-    mode: `backfill-${bank.toLowerCase()}-history`, bank, year, apply, notes, by_kind: byKind,
+    mode: from === 'bis' ? 'backfill-bis-history' : `backfill-${bank.toLowerCase()}-history`, bank, year, apply, notes, by_kind: byKind,
     listed: entries.length, already_stored: entries.length - todo.length, to_add: todo.length,
     offset, next_offset: apply && offset + limit < entries.length ? offset + limit : null,
     saved, rows,
@@ -3365,7 +3391,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'record-edge-calls'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -3406,6 +3432,44 @@ Deno.serve(async (req) => {
       } catch (e) {
         return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
       }
+    }
+    //   { "mode": "backfill-bis-history", "bank": "ecb", "year": 2019, "apply": false, "offset": 0 }   (governors / NY Fed from the BIS archive)
+    if (body.mode === 'backfill-bis-history') {
+      try {
+        const out = await backfillHistory(bank === 'FED' ? 'FED' : 'ECB', Number(body.year), sbUrl, sbKey,
+          body.apply === true, Number(body.offset) || 0, Math.min(Number(body.limit) || 25, 40), 'bis');
+        return new Response(JSON.stringify(out), { headers: { ...CH, 'Content-Type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
+      }
+    }
+    // Frozen edge model: store month-end calls once, never overwritten (_shared/edge-calls.ts).
+    //   { "mode": "record-edge-calls", "calls": [EdgeCallRecord, ...] }
+    if (body.mode === 'record-edge-calls') {
+      const today = new Date().toISOString().slice(0, 10);
+      const calls: unknown[] = Array.isArray(body.calls) ? body.calls.slice(0, 24) : [];
+      const refused: { call: string; error: string }[] = [];
+      const rows = [];
+      for (const c of calls) {
+        const r = edgeCallRow(c, today);
+        if ('error' in r) refused.push({ call: `${(c as any)?.bank ?? '?'}:${(c as any)?.asOf ?? '?'}`, error: r.error }); else rows.push(r.row);
+      }
+      let recorded: string[] = [];
+      if (rows.length) {
+        const r = await fetch(`${sbUrl}/rest/v1/analysis_cache?on_conflict=analysis_type,bank,data_hash&select=bank,data_hash`, {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey, 'Content-Type': 'application/json', 'Prefer': 'resolution=ignore-duplicates,return=representation' },
+          body: JSON.stringify(rows),
+        });
+        if (!r.ok) {
+          return new Response(JSON.stringify({ error: `store failed: ${r.status} ${await r.text()}` }), { status: 500, headers: { ...CH, 'Content-Type': 'application/json' } });
+        }
+        recorded = (await r.json() as { bank: string; data_hash: string }[]).map(x => `${x.bank}:${x.data_hash}`);
+      }
+      const already = rows.map(x => `${x.bank}:${x.data_hash}`).filter(k => !recorded.includes(k));
+      return new Response(JSON.stringify({ mode: 'record-edge-calls', type: EDGE_CALL_TYPE, recorded, already_recorded: already, refused }), {
+        headers: { ...CH, 'Content-Type': 'application/json' },
+      });
     }
     if (body.mode === 'rebuild-dissents') {
       return new Response(JSON.stringify({ mode: 'rebuild-dissents', run_id: run.run_id, ...(await rebuildDissents(sbUrl, sbKey, body.apply === true)) }), {

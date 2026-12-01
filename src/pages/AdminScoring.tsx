@@ -194,6 +194,10 @@ export default function AdminScoring() {
   };
   // History backfill (2017 on), from each bank's own records
   const [ehBank, setEhBank] = useState<'ecb' | 'fed'>('ecb');
+  // 'site': the bank's own records (Board / Executive Board, decisions); 'bis': BIS archive (euro-area governors, New York Fed president)
+  const [ehSource, setEhSource] = useState<'site' | 'bis'>('site');
+  const ehMode = ehSource === 'bis' ? 'backfill-bis-history' : `backfill-${ehBank}-history`;
+  const ehTag = ehSource === 'bis' ? 'backfill:bis-history' : `backfill:${ehBank}-history`;
   const thisYear = new Date().getUTCFullYear();
   const [ehFrom, setEhFrom] = useState(2019);
   const [ehTo, setEhTo] = useState(thisYear);
@@ -205,12 +209,12 @@ export default function AdminScoring() {
   const runEcbHistory = async () => {
     setEhConfirm(false); setEhBusy(true); setEhErr(null); setEhLog([]);
     try {
-      await ensureBackendMode(`backfill-${ehBank}-history`);
+      await ensureBackendMode(ehMode);
       for (let year = ehFrom; year <= ehTo; year++) {
         let offset: number | null = 0;
         while (offset != null) {
           const { data, error } = await supabase.functions.invoke('sentiment-analysis', {
-            body: { mode: `backfill-${ehBank}-history`, year, apply: ehApply, offset, limit: ehApply ? 10 : 6 },
+            body: { mode: ehMode, bank: ehBank, year, apply: ehApply, offset, limit: ehApply ? (ehSource === 'bis' ? 25 : 10) : 6 },
           });
           if (error || data?.error) throw new Error(`${year}: ${String(data?.error || error?.message)}`);
           setEhLog(l => [...l, data]);
@@ -651,9 +655,11 @@ export default function AdminScoring() {
           The live feeds reach back to early 2025. This adds earlier communications from each bank&rsquo;s own records.
           ECB: Executive Board speeches and interviews (yearly index pages to 2024, then the ECB&rsquo;s dataset of all speeches),
           monetary policy decisions, press conferences and accounts. Fed: Board members&rsquo; speeches and, for every FOMC
-          meeting, the statement, minutes and press-conference transcript (regional presidents are not included). Items already
-          stored are skipped; scoring is the frozen scorer, as for new items. Unchecked: counts each year and scores a sample
-          without writing. Checked: writes the year page by page.
+          meeting, the statement, minutes and press-conference transcript. Source &ldquo;BIS archive&rdquo;: the other rate-setters&rsquo;
+          speeches from the BIS central bankers&rsquo; speeches archive (texts included): ECB, euro-area governors once their country
+          is in the euro area; Fed, Reserve Bank presidents in their voting years, which in that archive is in practice the New York
+          Fed president. Items already stored are skipped; scoring is the frozen scorer, as for new items. Unchecked: counts each
+          year and scores a sample without writing. Checked: writes the year page by page.
         </p>
         <div className="flex flex-wrap items-center gap-4">
           <label className="flex items-center gap-2 text-sm">
@@ -662,6 +668,14 @@ export default function AdminScoring() {
               onChange={e => { setEhBank(e.target.value as 'ecb' | 'fed'); setEhLog([]); }}>
               <option value="ecb">ECB</option>
               <option value="fed">Fed</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            Source
+            <select className="rounded border border-border bg-background px-2 py-1 text-sm" value={ehSource} disabled={ehBusy}
+              onChange={e => { setEhSource(e.target.value as 'site' | 'bis'); setEhLog([]); }}>
+              <option value="site">Bank&rsquo;s own records</option>
+              <option value="bis">BIS archive (governors / NY Fed)</option>
             </select>
           </label>
           <label className="flex items-center gap-2 text-sm">
@@ -994,10 +1008,10 @@ export default function AdminScoring() {
       <AlertDialog open={ehConfirm} onOpenChange={setEhConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Add {ehBank === 'ecb' ? 'ECB' : 'Fed'} history for {ehFrom === ehTo ? ehFrom : `${ehFrom}–${ehTo}`}?</AlertDialogTitle>
+            <AlertDialogTitle>Add {ehBank === 'ecb' ? 'ECB' : 'Fed'} history{ehSource === 'bis' ? ' from the BIS archive' : ''} for {ehFrom === ehTo ? ehFrom : `${ehFrom}–${ehTo}`}?</AlertDialogTitle>
             <AlertDialogDescription>
-              New {ehBank === 'ecb' ? 'ECB' : 'Fed'} communications are written to sentiment_items (about 80–200 a year), scored
-              by the frozen scorer. Stored items are not changed. Each new row carries the reason tag backfill:{ehBank}-history,
+              New {ehBank === 'ecb' ? 'ECB' : 'Fed'} communications are written to sentiment_items (about {ehSource === 'bis' ? (ehBank === 'ecb' ? '110–150' : '10–20') : '80–200'} a year), scored
+              by the frozen scorer. Stored items are not changed. Each new row carries the reason tag {ehTag},
               so the batch can be found and removed later. Keep this page open until it finishes.
             </AlertDialogDescription>
           </AlertDialogHeader>

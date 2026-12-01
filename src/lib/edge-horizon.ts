@@ -13,6 +13,14 @@
 // sentiment). Against this benchmark: Fed 3 months better in both 2019–22 and 2023–26 on both measures; Fed
 // 6 months sizes moves better in both, calls mixed; ECB better in 2023–26 (at the floor before). How much
 // it adds moves with the benchmark's series. Experimental: the record is the test.
+//
+// FROZEN as edge-v1 (Dec 2026, EDGE_MODEL). Each month-end call is recorded once (monthEndCall, stored by
+// sentiment-analysis mode 'record-edge-calls', write-once) and scored when its outcome is known
+// (scoreRecorded): the out-of-sample test the history cannot give, since the signal was picked from many.
+// Never change how calls are computed under the same version: a change is edge-v2, recorded from then on.
+// Recorded alongside: the voters' median (every rate-setter with communications; a second try, Dec 2026).
+// Tried and not adopted (Dec 2026): Treasury yields net of the term premium (ACM, Kim–Wright) as the Fed
+// benchmark: the market alone scored worse with them, so the plain curve stays the harder benchmark.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { fitDecisionModel, predictDecision } from '@/lib/empirical-model';
@@ -33,6 +41,14 @@ export interface EdgeRates {
 }
 
 export const BOARD_INSTITUTION: Record<Bank, string> = { FED: 'Federal Reserve Board', ECB: 'European Central Bank' };
+
+/** The frozen specification. Changing how a call is computed means a new version; recorded calls are never edited. */
+export const EDGE_MODEL = {
+  version: 'edge-v1',
+  frozenOn: '2026-12-01',
+  /** The first month end recorded live: calls before it exist only in the walk-forward history. */
+  firstCall: '2026-11-30',
+} as const;
 export const HISTORY_START = '2017-03-31';
 export const SCORED_FROM = '2019-01-01';
 const MIN_TRAIN = 18;
@@ -52,16 +68,27 @@ export function monthEnds(from: string, to: string): string[] {
   return out;
 }
 
-/** The median tone of Board members with communications in the 120 days to `date` (swing-voter map weighting). */
-export function boardMedian(items: Item[], bank: Bank, date: string): { value: number | null; member: string | null; n: number } {
-  const board = swingVoterMap(items, bank, date).voters
-    .filter(v => v.stance != null && v.institution === BOARD_INSTITUTION[bank])
-    .sort((a, b) => a.stance! - b.stance!);
-  if (!board.length) return { value: null, member: null, n: 0 };
-  const mid = Math.floor((board.length - 1) / 2);
-  const value = board.length % 2 ? board[mid].stance! : (board[mid].stance! + board[mid + 1].stance!) / 2;
-  return { value: Math.round(value * 1000) / 1000, member: board[mid].name, n: board.length };
+export interface Median { value: number | null; member: string | null; n: number }
+
+function medianOf(vs: { name: string; stance: number | null }[]): Median {
+  const known = vs.filter(v => v.stance != null).sort((a, b) => a.stance! - b.stance!);
+  if (!known.length) return { value: null, member: null, n: 0 };
+  const mid = Math.floor((known.length - 1) / 2);
+  const value = known.length % 2 ? known[mid].stance! : (known[mid].stance! + known[mid + 1].stance!) / 2;
+  return { value: Math.round(value * 1000) / 1000, member: known[mid].name, n: known.length };
 }
+
+/**
+ * Median tone as of `date` (communications in the 120 days before, swing-voter map weighting): of the Board
+ * (Fed Board of Governors / ECB Executive Board, the model's signal) and of every voter (the recorded second try).
+ */
+export function mediansAt(items: Item[], bank: Bank, date: string): { board: Median; voters: Median } {
+  const voters = swingVoterMap(items, bank, date).voters;
+  return { board: medianOf(voters.filter(v => v.institution === BOARD_INSTITUTION[bank])), voters: medianOf(voters) };
+}
+
+/** The median tone of Board members with communications in the 120 days to `date` (swing-voter map weighting). */
+export const boardMedian = (items: Item[], bank: Bank, date: string): Median => mediansAt(items, bank, date).board;
 
 const level = (bank: Bank, date: string) => policyRateOn(bank, date) - (bank === 'FED' ? 0.125 : 0);
 
@@ -208,4 +235,81 @@ export function bankEdge(items: Item[], bank: Bank, rates: EdgeRates, today: str
     board: { ...nowBoard, offFloor: now.offFloor },
     views: { 3: view(3), 6: view(6) },
   };
+}
+
+
+// ── Recorded month-end calls (the live test) ──
+
+export type Variant = 'market' | 'board' | 'voters';
+export const VARIANTS: Variant[] = ['market', 'board', 'voters'];
+
+export interface EdgeCallRecord {
+  version: string;
+  bank: Bank;
+  /** The month end the call is for: only data dated on or before it, fits on months whose outcome was known by then. */
+  asOf: string;
+  inputs: { market: Record<Horizon, number[] | null>; board: number; voters: number; offFloor: 0 | 1 };
+  calls: Record<Horizon, Record<Variant, HorizonCall | null>>;
+  /** When it was stored (set by the database). */
+  recordedAt?: string;
+}
+
+/** The call as of a month end, for both horizons and all three variants (market alone, + Board median, + voters' median). */
+export function monthEndCall(items: Item[], bank: Bank, rates: EdgeRates, asOf: string): EdgeCallRecord {
+  const months = monthEnds(HISTORY_START, asOf).map(date => {
+    const m = mediansAt(items, bank, date);
+    return {
+      date, board: m.board.value ?? 0, voters: m.voters.value ?? 0, offFloor: offFloor(bank, date) as 0 | 1,
+      market: { 3: marketInputs(bank, 3, date, rates), 6: marketInputs(bank, 6, date, rates) } as Record<Horizon, number[] | null>,
+    };
+  });
+  const now = months[months.length - 1];
+  const change = (d: string, H: Horizon) => policyRateOn(bank, addMonths(d, H)) - policyRateOn(bank, d);
+  const xOf = (m: typeof now, H: Horizon, v: Variant) =>
+    v === 'market' ? m.market[H]! : [...m.market[H]!, (v === 'board' ? m.board : m.voters) * m.offFloor];
+  const calls = {} as Record<Horizon, Record<Variant, HorizonCall | null>>;
+  for (const H of HORIZONS) {
+    const train = months.filter(m => m.market[H] && addMonths(m.date, H) <= asOf);
+    const ok = train.length >= MIN_TRAIN && !!now?.market[H];
+    calls[H] = Object.fromEntries(VARIANTS.map(v => [v, ok
+      ? fitCall(train.map(t => ({ x: xOf(t, H, v), change: change(t.date, H) })), xOf(now, H, v), bank)
+      : null])) as Record<Variant, HorizonCall | null>;
+  }
+  return {
+    version: EDGE_MODEL.version, bank, asOf,
+    inputs: { market: now.market, board: now.board, voters: now.voters, offFloor: now.offFloor },
+    calls,
+  };
+}
+
+/** Month ends from the first recorded call to the latest one on or before `today`. */
+export function callMonths(today: string): string[] {
+  const y = +today.slice(0, 4), m0 = +today.slice(5, 7) - 1;
+  const last = monthEnd(y, m0) === today ? today : monthEnd(y, m0 - 1);
+  return last < EDGE_MODEL.firstCall ? [] : monthEnds(EDGE_MODEL.firstCall, last);
+}
+
+export interface RecordedOutcome {
+  bank: Bank; horizon: Horizon; asOf: string; due: string;
+  /** null until the horizon has passed. */
+  outcome: Action | null; changeBp: number | null;
+  scores: Partial<Record<Variant, { brier: number; errorBp: number }>>;
+}
+
+/** Each recorded call with its outcome once known (the policy rate's net change over the horizon). */
+export function scoreRecorded(records: EdgeCallRecord[], today: string): RecordedOutcome[] {
+  const out: RecordedOutcome[] = [];
+  for (const r of records) for (const H of HORIZONS) {
+    const due = addMonths(r.asOf, H);
+    const known = due <= today;
+    const ch = known ? policyRateOn(r.bank, due) - policyRateOn(r.bank, r.asOf) : null;
+    const outcome = ch == null ? null : cls(ch);
+    const scores: RecordedOutcome['scores'] = {};
+    if (outcome) for (const v of VARIANTS) {
+      const c = r.calls?.[H]?.[v];
+      if (c) scores[v] = { brier: Math.round(brier(c.probs, outcome) * 1000) / 1000, errorBp: Math.round(Math.abs(c.expectedBp - ch! * 100)) };
+    }
+    out.push({ bank: r.bank, horizon: H, asOf: r.asOf, due, outcome, changeBp: ch == null ? null : Math.round(ch * 100), scores });
+  }
+  return out.sort((a, b) => a.asOf.localeCompare(b.asOf) || a.horizon - b.horizon);
 }

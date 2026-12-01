@@ -4,7 +4,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { OddsBar } from '@/components/dashboard/BankOutlook';
-import { addMonths, type BankEdge, type HorizonView, type Score } from '@/lib/edge-horizon';
+import { addMonths, EDGE_MODEL, type BankEdge, type HorizonView, type Score } from '@/lib/edge-horizon';
+import type { RecordedView } from '@/hooks/useEdgeHorizon';
 import { EdgeCard, signed, toneClass } from './EdgeCard';
 
 type Bank = 'FED' | 'ECB';
@@ -67,15 +68,90 @@ function HorizonCard({ v, asOf }: { v: HorizonView; asOf: string }) {
   );
 }
 
-export function EdgeHorizonPanel({ data, loading, unavailable }: { data: Record<Bank, BankEdge> | undefined; loading: boolean; unavailable: boolean }) {
+const dayMonthYear = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/** The frozen model's month-end calls as stored, and how each scored once its horizon passed. */
+function RecordedCalls({ bank, rec }: { bank: Bank; rec: RecordedView }) {
+  const calls = rec.calls.filter(c => c.bank === bank).sort((a, b) => b.asOf.localeCompare(a.asOf));
+  const outcomes = rec.outcomes.filter(o => o.bank === bank);
+  const scored = outcomes.filter(o => o.outcome && o.scores.market && o.scores.board);
+  const better = scored.filter(o => o.scores.board!.errorBp < o.scores.market!.errorBp).length;
+  const worse = scored.filter(o => o.scores.board!.errorBp > o.scores.market!.errorBp).length;
+  const nextDue = outcomes.filter(o => !o.outcome).map(o => o.due).sort()[0];
+  const missing = rec.missing.filter(m => m.bank === bank);
+  const outcomeOf = (asOf: string, H: 3 | 6) => outcomes.find(o => o.asOf === asOf && o.horizon === H);
+  return (
+    <div className="space-y-2 text-[11px] border-t border-border pt-3">
+      <p className="text-xs font-medium">
+        Recorded calls: the live test{' '}
+        <span className="font-normal text-muted-foreground">
+          ({EDGE_MODEL.version}, frozen {dayMonthYear(EDGE_MODEL.frozenOn)}; each month end is stored once, from data up to that day, and never recomputed)
+        </span>
+      </p>
+      <p className="text-muted-foreground">
+        {scored.length
+          ? <>Judged so far: {scored.length} call{scored.length === 1 ? '' : 's'}; the edge model was closer than the market in {better}, further in {worse}.</>
+          : <>No result yet{nextDue ? <>: the first is judged on {dayMonthYear(nextDue)}</> : null}. Until a year or so of calls is in, the record above (fitted on the past) is all there is.</>}
+      </p>
+      {calls.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[11px]">
+            <thead className="text-muted-foreground">
+              <tr className="text-left">
+                <th className="font-normal py-1 pr-2">Month end</th><th className="font-normal pr-2">Horizon</th>
+                <th className="font-normal pr-2 text-right">Market</th><th className="font-normal pr-2 text-right">Edge</th>
+                <th className="font-normal pr-2 text-right" title="The voters' median in place of the Board's: recorded alongside as a second try">Voters</th>
+                <th className="font-normal text-right">Outcome</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono">
+              {calls.slice(0, 12).flatMap(c => ([3, 6] as const).map(H => {
+                const o = outcomeOf(c.asOf, H);
+                const k = c.calls?.[H];
+                const late = c.recordedAt && (new Date(c.recordedAt).getTime() - new Date(c.asOf + 'T23:59:59Z').getTime()) > 7 * 86400000;
+                return (
+                  <tr key={`${c.asOf}-${H}`} className="border-t border-border/50">
+                    <td className="py-1 pr-2 font-sans">{H === 3 ? <>{monthYear(c.asOf)}{late && <span className="text-muted-foreground" title={`Stored ${c.recordedAt!.slice(0, 10)}`}> · stored late</span>}</> : ''}</td>
+                    <td className="pr-2 font-sans whitespace-nowrap">{H} mo</td>
+                    <td className="pr-2 text-right">{bp(k?.market?.expectedBp)}</td>
+                    <td className="pr-2 text-right">{bp(k?.board?.expectedBp)}</td>
+                    <td className="pr-2 text-right text-muted-foreground">{bp(k?.voters?.expectedBp)}</td>
+                    <td className="text-right font-sans">
+                      {o?.outcome
+                        ? <>{bp(o.changeBp)} · {o.scores.board && o.scores.market
+                            ? (o.scores.board.errorBp < o.scores.market.errorBp ? 'edge closer' : o.scores.board.errorBp > o.scores.market.errorBp ? 'market closer' : 'tie')
+                            : '—'}</>
+                        : <span className="text-muted-foreground">due {monthYear(o?.due ?? addMonths(c.asOf, H))}</span>}
+                    </td>
+                  </tr>
+                );
+              }))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {missing.length > 0 && (
+        <p className="text-muted-foreground">
+          Not stored yet: {missing.map(m => monthYear(m.asOf)).join(', ')}
+          {rec.waiting ? <> (waiting: {rec.waiting})</> : <> (stored when an admin opens this page)</>}.
+        </p>
+      )}
+      {rec.error && <p className="text-destructive">Recording failed: {rec.error}</p>}
+    </div>
+  );
+}
+
+export function EdgeHorizonPanel({ data, loading, unavailable, recorded, title = '1 · Edge over market pricing: next 3 and 6 months' }: {
+  data: Record<Bank, BankEdge> | undefined; loading: boolean; unavailable: boolean; recorded?: RecordedView; title?: string;
+}) {
   const [bank, setBank] = useState<Bank>('FED');
   const e = data?.[bank];
   return (
     <EdgeCard
       icon={Crosshair}
-      title="1 · Edge over market pricing: next 3 and 6 months"
+      title={title}
       what="What the curve prices for the policy path, against the same plus the Board's median tone (Fed Board of Governors, ECB Executive Board), counted only when rates are off the floor. The gap between the two is the edge: where the Board's words point beyond the price."
-      read="Experimental. Chosen in Dec 2026 from about 25 candidates (words, data momentum, credit and stress indices, equities, oil, sentiment, curve shape). Against the market: Fed 3 months better in both 2019–22 and 2023–26, on calls and on the size of the move; Fed 6 months sizes moves better in both, its calls were worse after 2023; ECB better in 2023–26 at both horizons (before mid-2022 the ECB sat at the floor, where the signal is off). The best of many tries can be luck: the record, updated each month, is the test. Market benchmark, the same for both horizons: Fed 3- and 6-month bills and 1- and 2-year Treasuries; ECB AAA curve 3 months to 2 years and Euribor 6 months and 1 year; each against the policy rate, with recent rate actions."
+      read="Experimental. Chosen in Dec 2026 from about 25 candidates (words, data momentum, credit and stress indices, equities, oil, sentiment, curve shape). Against the market: Fed 3 months better in both 2019–22 and 2023–26, on calls and on the size of the move; Fed 6 months sizes moves better in both, its calls were worse after 2023; ECB better in 2023–26 at both horizons (before mid-2022 the ECB sat at the floor, where the signal is off). The best of many tries can be luck, so the model is frozen (edge-v1) and every month-end call is stored once: the recorded calls below are the real test. Market benchmark, the same for both horizons: Fed 3- and 6-month bills and 1- and 2-year Treasuries; ECB AAA curve 3 months to 2 years and Euribor 6 months and 1 year; each against the policy rate, with recent rate actions. Treasuries net of the term premium (New York Fed ACM, Fed Board Kim–Wright) were tried as the benchmark and made the market's own forecast worse, so the plain curve stays."
       right={
         <Tabs value={bank} onValueChange={v => setBank(v as Bank)}>
           <TabsList className="h-7">
@@ -98,6 +174,7 @@ export function EdgeHorizonPanel({ data, loading, unavailable }: { data: Record<
             <HorizonCard v={e.views[3]} asOf={e.asOf} />
             <HorizonCard v={e.views[6]} asOf={e.asOf} />
           </div>
+          {recorded && <RecordedCalls bank={bank} rec={recorded} />}
         </>
       )}
     </EdgeCard>

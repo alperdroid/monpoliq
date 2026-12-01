@@ -32,7 +32,7 @@ const EdgeSignals = () => {
 
       {isLoading ? <Skeleton className="h-64 w-full" /> : (
         <>
-          <EdgeHorizonPanel data={edge.data} loading={edge.isLoading} unavailable={edge.unavailable} />
+          <EdgeHorizonPanel data={edge.data} loading={edge.isLoading} unavailable={edge.unavailable} recorded={edge.recorded} />
           <div className="grid lg:grid-cols-2 gap-4">
             <SwingVoterPanel items={items} asOf={today} fedDissent={fedDissent} />
             <LastWordPanel items={items} asOf={today} />

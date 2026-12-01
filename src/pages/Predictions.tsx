@@ -3,12 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PredictionPanel } from '@/components/dashboard/PredictionPanel';
-import { PivotProbabilityPanel } from '@/components/predictions/PivotProbabilityPanel';
-import { MultiHorizonPanel } from '@/components/predictions/MultiHorizonPanel';
 import { MarketSentimentTable } from '@/components/predictions/MarketSentimentTable';
 import { TrackRecordPanel } from '@/components/predictions/TrackRecordPanel';
 import { NextDecisionCompare } from '@/components/predictions/NextDecisionCompare';
 import { useFittedModel } from '@/hooks/useFittedModel';
+import { useEdgeHorizon } from '@/hooks/useEdgeHorizon';
+import { EdgeHorizonPanel } from '@/components/edge/EdgeHorizonPanel';
+import type { Item } from '@/lib/edge-signals';
 import { getCachedSentimentItems } from '@/lib/api/sentiment';
 import { fetchAIPredictions, toPredictionOutput, toCurrencyPrediction, toTreasuryPrediction } from '@/lib/api/predictions';
 
@@ -34,17 +35,31 @@ const Predictions = () => {
   const [tab, setTab] = useState('outlook');
   const { data: allItems } = useQuery({ queryKey: ['all-sentiment-items'], queryFn: () => getCachedSentimentItems() });
   const { data: fitted, isLoading: fitting } = useFittedModel(allItems);
+  const edge = useEdgeHorizon(allItems?.length ? (allItems as unknown as Item[]) : undefined);
 
   return (
     <div className="space-y-6 animate-slide-in">
       <div>
         <h1 className="text-xl font-semibold">Predictions</h1>
         <p className="text-xs text-muted-foreground mt-0.5">
-          The next decision three ways, and how each has scored against the decisions that followed.
+          The next decision three ways, and how each has scored against the decisions that followed. For the next meeting the
+          market&rsquo;s pricing has been the best guide; where our reading of the committee adds to it is over the next 3 and 6 months.
         </p>
       </div>
 
       <NextDecisionCompare fitted={fitted} fitting={fitting || !allItems} />
+
+      <div className="space-y-2">
+        <div>
+          <h3 className="text-sm font-semibold">Where we claim an edge: the next 3 and 6 months</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Market pricing plus the Board&rsquo;s tone, against market pricing alone. Better than the market since 2019 for the Fed, and
+            for the ECB since rates left the floor in 2022; picked from many tries, so it is frozen and each month&rsquo;s call is recorded.
+          </p>
+        </div>
+        <EdgeHorizonPanel data={edge.data} loading={edge.isLoading || !allItems} unavailable={edge.unavailable} recorded={edge.recorded}
+          title="Edge over market pricing: next 3 and 6 months" />
+      </div>
 
       <TrackRecordPanel />
 
@@ -54,14 +69,10 @@ const Predictions = () => {
           <TabsList className="h-8 max-w-full overflow-x-auto justify-start">
             <TabsTrigger value="outlook" className="text-xs h-7">AI outlook</TabsTrigger>
             <TabsTrigger value="market" className="text-xs h-7">Market pricing</TabsTrigger>
-            <TabsTrigger value="horizons" className="text-xs h-7">Horizons</TabsTrigger>
-            <TabsTrigger value="pivot" className="text-xs h-7">Pivot risk</TabsTrigger>
           </TabsList>
         </div>
         <TabsContent value="outlook" className="mt-0"><AiOutlook /></TabsContent>
         <TabsContent value="market" className="mt-0"><MarketSentimentTable /></TabsContent>
-        <TabsContent value="horizons" className="mt-0"><MultiHorizonPanel /></TabsContent>
-        <TabsContent value="pivot" className="mt-0"><PivotProbabilityPanel /></TabsContent>
       </Tabs>
     </div>
   );

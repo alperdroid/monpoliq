@@ -3,12 +3,12 @@
 // Governing Council (Executive Board + euro-area NCB governors). One roster for the Committee
 // and Speakers pages and the speaker analytics.
 //
-// VERIFIED AS OF 2026-11-29. Update it when a member changes (and FED_SPEECH_SOURCES /
+// VERIFIED AS OF 2026-12-01. Update it when a member changes (and FED_SPEECH_SOURCES /
 // BUNDESBANK_PRESIDENT on the backend). Departed members stay listed with `until` so their past
 // communications are still attributed; they are not shown as current members.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const ROSTER_VERIFIED = '2026-11-29';
+export const ROSTER_VERIFIED = '2026-12-01';
 
 export type Body = 'fed-board' | 'fed-bank' | 'ecb-board' | 'ecb-ncb';
 
@@ -53,13 +53,15 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
   { name: 'Daniel Tarullo', patterns: ['tarullo'], bank: 'FED', body: 'fed-board', role: 'Governor', institution: 'Federal Reserve Board', since: '2009-01-28', until: '2017-04-05' },
 
   // ── Reserve Bank presidents ──
-  { name: 'John Williams', patterns: ['williams'], bank: 'FED', body: 'fed-bank', fedBank: 'New York', role: 'President (FOMC Vice Chair)', institution: 'Federal Reserve Bank of New York' },
+  { name: 'John Williams', patterns: ['williams'], bank: 'FED', body: 'fed-bank', fedBank: 'New York', role: 'President (FOMC Vice Chair)', institution: 'Federal Reserve Bank of New York', since: '2018-06-18',
+    note: 'President of the San Francisco Fed 2011–2018' },
   { name: 'Susan Collins', patterns: ['collins'], bank: 'FED', body: 'fed-bank', fedBank: 'Boston', role: 'President', institution: 'Federal Reserve Bank of Boston' },
   { name: 'Anna Paulson', patterns: ['paulson'], bank: 'FED', body: 'fed-bank', fedBank: 'Philadelphia', role: 'President', institution: 'Federal Reserve Bank of Philadelphia', since: '2025-07-01' },
   { name: 'Beth Hammack', patterns: ['hammack'], bank: 'FED', body: 'fed-bank', fedBank: 'Cleveland', role: 'President', institution: 'Federal Reserve Bank of Cleveland' },
   { name: 'Thomas Barkin', patterns: ['barkin'], bank: 'FED', body: 'fed-bank', fedBank: 'Richmond', role: 'President', institution: 'Federal Reserve Bank of Richmond' },
   { name: 'Cheryl Venable', patterns: ['venable'], bank: 'FED', body: 'fed-bank', fedBank: 'Atlanta', role: 'Interim President', institution: 'Federal Reserve Bank of Atlanta', since: '2026-03-01',
     note: 'Interim after Raphael Bostic retired; search for a permanent president under way' },
+  { name: 'William Dudley', patterns: ['dudley'], bank: 'FED', body: 'fed-bank', fedBank: 'New York', role: 'President (FOMC Vice Chair)', institution: 'Federal Reserve Bank of New York', since: '2009-01-27', until: '2018-06-18' },
   { name: 'Raphael Bostic', patterns: ['bostic'], bank: 'FED', body: 'fed-bank', fedBank: 'Atlanta', role: 'President', institution: 'Federal Reserve Bank of Atlanta', until: '2026-03-01' },
   { name: 'Austan Goolsbee', patterns: ['goolsbee'], bank: 'FED', body: 'fed-bank', fedBank: 'Chicago', role: 'President', institution: 'Federal Reserve Bank of Chicago' },
   { name: 'Alberto Musalem', patterns: ['musalem'], bank: 'FED', body: 'fed-bank', fedBank: 'St. Louis', role: 'President', institution: 'Federal Reserve Bank of St. Louis' },
@@ -72,8 +74,12 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
   { name: 'Christine Lagarde', patterns: ['lagarde'], bank: 'ECB', body: 'ecb-board', role: 'President', institution: 'European Central Bank', since: '2019-11-01', termEnd: '2027-10-31',
     until: '2027-02-07',
     note: 'Leaving on 7 Feb 2027 (announced 29 Oct 2026); EU leaders back Pablo Hernández de Cos to succeed her, appointment pending' },
+  // Governor of the Croatian National Bank, on the Governing Council from Croatia's euro entry until he joined the Board
+  { name: 'Boris Vujčić', patterns: ['vujčić', 'vujcic'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Croatian National Bank', since: '2023-01-01', until: '2026-06-01' },
   { name: 'Boris Vujčić', patterns: ['vujčić', 'vujcic'], bank: 'ECB', body: 'ecb-board', role: 'Vice-President', institution: 'European Central Bank', since: '2026-06-01', termEnd: '2034-05-31',
     note: 'Governor of the Croatian National Bank until May 2026' },
+  // Lane governed the Central Bank of Ireland before joining the Board: listed first so his earlier speeches go there
+  { name: 'Philip Lane', patterns: ['lane'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Ireland', since: '2015-11-26', until: '2019-06-01' },
   { name: 'Philip Lane', patterns: ['lane'], bank: 'ECB', body: 'ecb-board', role: 'Chief Economist', institution: 'European Central Bank', since: '2019-06-01', termEnd: '2027-05-31' },
   { name: 'Isabel Schnabel', patterns: ['schnabel'], bank: 'ECB', body: 'ecb-board', role: 'Executive Board Member', institution: 'European Central Bank', since: '2020-01-01', termEnd: '2027-12-31',
     until: '2027-01-03', note: 'Leaving on 3 Jan 2027 for a senior IMF role (announced 24 Sep 2026)' },
@@ -92,14 +98,14 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
 
   // ── Euro-area national central bank governors (21 countries) ──
   { name: 'Martin Kocher', patterns: ['kocher'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Oesterreichische Nationalbank', since: '2025-09-01' },
-  { name: 'Pierre Wunsch', patterns: ['wunsch'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'National Bank of Belgium' },
-  { name: 'Dimitar Radev', patterns: ['radev'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bulgarian National Bank', note: 'On the Governing Council since Bulgaria joined the euro (Jan 2026)' },
+  { name: 'Pierre Wunsch', patterns: ['wunsch'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'National Bank of Belgium', since: '2019-01-01' },
+  { name: 'Dimitar Radev', patterns: ['radev'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bulgarian National Bank', since: '2026-01-01', note: 'On the Governing Council since Bulgaria joined the euro (Jan 2026)' },
   { name: 'Ante Žigman', patterns: ['žigman', 'zigman'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Croatian National Bank', since: '2026-06' },
   { name: 'Christodoulos Patsalides', patterns: ['patsalides'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Cyprus', since: '2024-04-11' },
   { name: 'Ülo Kaasik', patterns: ['kaasik'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Eesti Pank', since: '2026-06-07' },
-  { name: 'Olli Rehn', patterns: ['rehn'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bank of Finland' },
+  { name: 'Olli Rehn', patterns: ['rehn'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bank of Finland', since: '2018-07-12' },
   { name: 'Emmanuel Moulin', patterns: ['moulin'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banque de France', since: '2026-06-02' },
-  { name: 'Joachim Nagel', patterns: ['nagel'], bank: 'ECB', body: 'ecb-ncb', role: 'President', institution: 'Deutsche Bundesbank' },
+  { name: 'Joachim Nagel', patterns: ['nagel'], bank: 'ECB', body: 'ecb-ncb', role: 'President', institution: 'Deutsche Bundesbank', since: '2022-01-01' },
   { name: 'Yannis Stournaras', patterns: ['stournaras'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bank of Greece', note: 'Third term from June 2026' },
   { name: 'Gabriel Makhlouf', patterns: ['makhlouf'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Ireland', note: 'Second term from Sep 2026' },
   { name: 'Fabio Panetta', patterns: ['panetta'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: "Banca d'Italia", since: '2023-11-01' },
@@ -109,7 +115,7 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
   { name: 'Alexander Demarco', patterns: ['demarco'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Malta', since: '2026-01-01' },
   { name: 'Olaf Sleijpen', patterns: ['sleijpen'], bank: 'ECB', body: 'ecb-ncb', role: 'President', institution: 'De Nederlandsche Bank', since: '2025-07-01' },
   { name: 'Álvaro Santos Pereira', patterns: ['santos pereira'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de Portugal', since: '2025-10-06' },
-  { name: 'Peter Kažimír', patterns: ['kažimír', 'kazimir'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Národná banka Slovenska' },
+  { name: 'Peter Kažimír', patterns: ['kažimír', 'kazimir'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Národná banka Slovenska', since: '2019-06-01' },
   { name: 'Primož Dolenc', patterns: ['dolenc'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banka Slovenije', since: '2026-03-01' },
   { name: 'José Luis Escrivá', patterns: ['escrivá', 'escriva'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de España' },
 
@@ -118,8 +124,22 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
   { name: 'Madis Müller', patterns: ['müller', 'muller'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Eesti Pank', until: '2026-06-07' },
   { name: 'Boštjan Vasle', patterns: ['vasle'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banka Slovenije', until: '2026-03-01' },
   { name: 'Klaas Knot', patterns: ['knot'], bank: 'ECB', body: 'ecb-ncb', role: 'President', institution: 'De Nederlandsche Bank', until: '2025-07-01' },
-  { name: 'Mário Centeno', patterns: ['centeno'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de Portugal', until: '2025-10-06' },
-  { name: 'Robert Holzmann', patterns: ['holzmann'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Oesterreichische Nationalbank', until: '2025-09-01' },
+  { name: 'Mário Centeno', patterns: ['centeno'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de Portugal', since: '2020-07-20', until: '2025-10-06' },
+  { name: 'Robert Holzmann', patterns: ['holzmann'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Oesterreichische Nationalbank', since: '2019-09-01', until: '2025-09-01' },
+  // earlier governors (2017 on), from the BIS speeches archive (backfill-bis-history); dates checked Dec 2026
+  { name: 'Jens Weidmann', patterns: ['weidmann'], bank: 'ECB', body: 'ecb-ncb', role: 'President', institution: 'Deutsche Bundesbank', since: '2011-05-01', until: '2022-01-01' },
+  { name: 'Ignazio Visco', patterns: ['visco'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: "Banca d'Italia", since: '2011-11-01', until: '2023-11-01' },
+  { name: 'Pablo Hernández de Cos', patterns: ['hernández de cos', 'hernandez de cos'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de España', since: '2018-06-11', until: '2024-06-11' },
+  { name: 'Luis María Linde', patterns: ['linde'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de España', since: '2012-06-11', until: '2018-06-11' },
+  { name: 'Carlos Costa', patterns: ['silva costa', 'carlos costa'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de Portugal', since: '2010-06-07', until: '2020-07-20' },
+  { name: 'Erkki Liikanen', patterns: ['liikanen'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bank of Finland', since: '2004-07-12', until: '2018-07-12' },
+  { name: 'Jan Smets', patterns: ['jan smets'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'National Bank of Belgium', since: '2015-03-11', until: '2019-01-01' },
+  { name: 'Jozef Makúch', patterns: ['makúch', 'makuch'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Národná banka Slovenska', since: '2010-01-12', until: '2019-06-01' },
+  { name: 'Vitas Vasiliauskas', patterns: ['vasiliauskas'], bank: 'ECB', body: 'ecb-ncb', role: 'Chairman of the Board', institution: 'Bank of Lithuania', since: '2015-01-01', until: '2021-04-08',
+    note: 'Chairman since 2011; on the Governing Council from Lithuania\'s euro entry' },
+  { name: 'Constantinos Herodotou', patterns: ['herodotou'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Cyprus', since: '2019-04-11', until: '2024-04-11' },
+  { name: 'Mario Vella', patterns: ['mario vella'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Malta', since: '2016-07-01', until: '2021-01-01' },
+  { name: 'Edward Scicluna', patterns: ['scicluna'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Malta', since: '2021-01-01', until: '2026-01-01' },
 ];
 
 /** The five largest euro-area economies share 4 votes (group 1); the other 16 governors share 11 (group 2). */

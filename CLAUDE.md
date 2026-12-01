@@ -27,7 +27,7 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   Never route other communications to scoreWithGemini(). Every Gemini call goes through _shared/ai.ts
   (aiToolCall, or aiChatCompletions for OpenAI-style bodies): Google's Gemini API when GEMINI_API_KEY is set,
   else Lovable's gateway (LOVABLE_API_KEY). Never call the gateway URL directly.
-- The Predictions page functions (monetary-intelligence, multi-horizon, pivot-probability, market-futures) are
+- The Predictions page functions (monetary-intelligence, market-futures) are
   forecasting, not scoring, and call Gemini through _shared/ai.ts: Google's Gemini API when the secret
   GEMINI_API_KEY is set (AI Studio key, free tier; GEMINI_MODEL, default gemini-3-flash-preview), else the
   Lovable gateway (LOVABLE_API_KEY). market-futures takes market-implied probabilities only from published
@@ -55,7 +55,16 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   Against the full-curve benchmark: Fed 3 months better in both 2019–22 and 2023–26 (calls and bp); Fed 6 months bp
   better in both, calls worse after 2023; ECB better in 2023–26 (at the floor before). Against a single-tenor benchmark
   the Fed 2023–26 calls were mixed: how much it adds moves with the benchmark. Experimental: the panel shows its record;
-  never present it as proven.
+  never present it as proven. FROZEN as edge-v1 (Dec 2026, EDGE_MODEL; src/test/edge-model-frozen.test.ts pins its output):
+  never change how calls are computed under that version; a change is edge-v2. Each month end from Nov 2026 is recorded
+  once (monthEndCall: data dated up to that day, fits on months whose outcome was known) by sentiment-analysis mode
+  'record-edge-calls' (admin; _shared/edge-calls.ts; analysis_cache 'edge-call', "<version>:<asOf>", write-once, never
+  edited or deleted), sent automatically when an admin opens Edge Signals or Predictions, once the governors' BIS
+  history is loaded and the rates come from the backend (never from the browser's fallback reads). scoreRecorded() judges them when the horizon passes: that live record is the real test. Recorded
+  alongside: market alone, + Board median (the model), + voters' median (every rate-setter; a second try, Dec 2026:
+  Fed sized moves slightly better, ECB worse). Tried and not adopted: Treasuries net of the term premium (NY Fed ACM,
+  Kim–Wright on FRED) as the Fed benchmark; the market alone scored worse with them, so the plain curve stays. Shown on
+  Edge Signals and on Predictions ("where we claim an edge"): at the next meeting the market is the better guide.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
   the blackout, marginal statement tone and FOMC dissents, press-conference prepared vs Q&A (with minutes/accounts vs
   presser), reaction elasticity and data change since the previous release, all computed from frozen scores, the roster
@@ -81,6 +90,14 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   A "monetary…a" page counts as an FOMC statement only if it records the vote (isFomcStatementText), else a facility
   or strategy release would be read as a hold. SEP tables and regional presidents are not backfilled. Rows tagged
   backfill:fed-history. Former Board members are in the roster with since/until (since = joined the committee).
+- The other rate-setters' history (2017 on) comes from mode 'backfill-bis-history' (bank, year; same routine,
+  backfillHistory(..., 'bis'); _shared/bis-history.ts): the BIS central bankers' speeches archive, one zip per year with
+  the texts. Taken by the speaker's own role (rolePhrase: not "former", not "at time of speaking Deputy"), as in the live
+  BIS path: euro-area governors once their country is in the euro area (EURO_AREA_ENTRY), Reserve Bank presidents in
+  voting years, which in that archive means the New York Fed president (Dudley, Williams); other regional presidents
+  have no archive we can read. Source 'Member Speech (BIS)', rows tagged backfill:bis-history; Bundesbank speeches with an
+  English Bundesbank copy stay with the Bundesbank feed. Former governors are in the roster with since/until; a member who
+  changed role (Lane, Vujčić, Williams) has one entry per role, the earlier listed first.
 - dissent_history (FED) is rebuilt from the FOMC statements by sentiment-analysis mode 'rebuild-dissents' (admin; dry run
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
 - Prediction track record (src/lib/track-record.ts): stored AI predictions scored against recorded decisions.
@@ -93,8 +110,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   the two disagree is flagged, with the record of who was right (disagreements()). Tested Nov 2026: our model 0.35 Brier,
   market-implied 0.28, no change 0.67; words add nothing to the market; the words index's own settings and inflation
   breakevens (5y/10y/5y5y, Cleveland Fed) add no predictive power; for the ECB our model is about as good as the market
-  measure. Our model needs the data part's history (backfill-fred, backfill-eurostat below). Pivot/multi-horizon panels
-  are AI estimates and say so.
+  measure. Our model needs the data part's history (backfill-fred, backfill-eurostat below). The AI pivot-probability and
+  multi-horizon panels (and their functions) were removed Dec 2026 at the owner's request because their stored record lost
+  to market pricing (Mar–Nov 2026: next-meeting Brier Fed 0.38 vs 0.33, ECB 0.61 vs 0.50; 1–3 month direction right 12
+  and 6 of 31 against the market's 31 and 28; pivot Brier Fed 0.28 vs 0.14, ECB 0.40 vs 0.21).
 - Data-release history (admin; dry run unless apply; from/to): 'backfill-fred' = ALFRED first releases with their real
   publication dates (FRED_API_KEY), Admin runs 2017–2024; 'backfill-eurostat' = euro area 2017–2025 from Eurostat's
   database (_shared/eurostat-history.ts: the live feed's series and metric names, scored with the live EU thresholds;
@@ -171,3 +190,4 @@ deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts      
 deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (17/17)
 deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
+deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (13/13)

@@ -1,6 +1,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Gemini helper for the forecasting / analysis functions (predictions, pivot probability,
-// multi-horizon, market pricing). Not used for scoring communications: that is the frozen scorer.
+// Gemini helper for the forecasting / analysis functions (predictions, market pricing).
+// Not used for scoring communications: that is the frozen scorer.
 //
 // Provider, in order:
 //   1. Google's Gemini API directly, when the secret GEMINI_API_KEY is set (Google AI Studio key;
