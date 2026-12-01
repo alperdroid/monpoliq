@@ -8,14 +8,13 @@ import { useFittedModel } from '@/hooks/useFittedModel';
 import { downloadCsv } from '@/lib/download-csv';
 import { indexHistoryRows, monthlyAverages } from '@/lib/index-history';
 import { getCachedSentimentItems } from '@/lib/api/sentiment';
-import { fetchAIPredictions, toPredictionOutput, toCurrencyPrediction, toTreasuryPrediction } from '@/lib/api/predictions';
+import { fetchAIPredictions, toCurrencyPrediction, toTreasuryPrediction } from '@/lib/api/predictions';
 import { iso, type Item } from '@/lib/edge-signals';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BankOutlook } from '@/components/dashboard/BankOutlook';
 import { PredictionPanel } from '@/components/dashboard/PredictionPanel';
-import { CIEWidget } from '@/components/dashboard/CIEWidget';
 import { fetchTextSignals } from '@/components/edge/TextSignalsPanel';
 import { StanceDecomposition } from '@/components/analytics/StanceDecomposition';
 import { CrossBankSpread } from '@/components/analytics/CrossBankSpread';
@@ -25,29 +24,26 @@ import { ScoreAttribution } from '@/components/analytics/ScoreAttribution';
 import { EvidenceLedger } from '@/components/analytics/EvidenceLedger';
 import type { SentimentItem } from '@/lib/api/sentiment';
 
-/** The Gemini-written outlook; fetched only when its tab is opened. */
-function AiView({ allItems }: { allItems: SentimentItem[] }) {
+/** Gemini's EUR/USD and 10-year views; fetched only when its tab is opened. Its Fed/ECB next-meeting odds were removed Dec 2026. */
+function AiView() {
   const { data: ai, isLoading } = useQuery({ queryKey: ['ai-predictions'], queryFn: fetchAIPredictions, staleTime: 1000 * 60 * 30, retry: 1 });
-  const fed = ai ? toPredictionOutput(ai.fed, 'FED') : null;
-  const ecb = ai ? toPredictionOutput(ai.ecb, 'ECB') : null;
-  const eurusd = ai ? toCurrencyPrediction(ai.eurusd) : null;
+  const eurusd = ai?.eurusd ? toCurrencyPrediction(ai.eurusd) : null;
   return (
     <div className="space-y-4">
       <p className="text-xs text-muted-foreground">
-        Written by Gemini from the scores and the calendar. A narrative, not a calibrated forecast: for calibrated odds see the
-        fitted model above and its record on <Link to="/predictions" className="text-primary hover:underline">Predictions</Link>.
+        Written by Gemini from the scores, the data and short rates; not tested against outcomes. Its odds for the next Fed and ECB
+        decisions were removed because they scored worse than market pricing: for the next decision see the fitted model above and
+        its record on <Link to="/predictions" className="text-primary hover:underline">Predictions</Link>.
       </p>
-      <CIEWidget allItems={allItems} aiPrediction={ai} isPredictionLoading={isLoading} />
-      {isLoading ? <Skeleton className="h-48 w-full" /> : fed && ecb && eurusd ? (
+      {isLoading ? <Skeleton className="h-48 w-full" /> : eurusd ? (
         <PredictionPanel
-          fedPrediction={fed} ecbPrediction={ecb} currencyPrediction={eurusd}
+          currencyPrediction={eurusd}
           treasuryPrediction={ai?.us10y ? toTreasuryPrediction(ai.us10y) : undefined}
-          fedReasoning={ai?.fed.reasoning} ecbReasoning={ai?.ecb.reasoning}
           eurusdReasoning={ai?.eurusd.reasoning} us10yReasoning={ai?.us10y?.reasoning}
-          generatedAt={ai?.generated_at} dataSummary={ai?.data_summary}
+          generatedAt={ai?.generated_at}
         />
       ) : (
-        <p className="rounded-xl border border-border bg-card p-4 text-center text-xs text-muted-foreground">AI outlook unavailable right now.</p>
+        <p className="rounded-xl border border-border bg-card p-4 text-center text-xs text-muted-foreground">AI market view unavailable right now.</p>
       )}
     </div>
   );
@@ -170,7 +166,7 @@ const Dashboard = () => {
           <ChangePointSection allItems={allItems as never} />
         </TabsContent>
         <TabsContent value="spread" className="mt-0"><CrossBankSpread allItems={allItems as never} /></TabsContent>
-        <TabsContent value="ai" className="mt-0"><AiView allItems={allItems} /></TabsContent>
+        <TabsContent value="ai" className="mt-0"><AiView /></TabsContent>
       </Tabs>
     </div>
   );

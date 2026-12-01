@@ -1,7 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
 import { Skeleton } from '@/components/ui/skeleton';
 import { OddsBar } from '@/components/dashboard/BankOutlook';
-import { fetchAIPredictions } from '@/lib/api/predictions';
 import type { FittedOutlook } from '@/hooks/useFittedModel';
 import { argmax, type Probs } from '@/lib/track-record';
 
@@ -23,14 +21,11 @@ function View({ title, note, probs, loading, empty }: { title: string; note: str
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
-/** The next decision three ways: our model (the published index), what the market prices, and the Gemini model. */
+/**
+ * The next decision two ways: our model (the published index) and what the market prices. The Gemini model's odds
+ * were removed Dec 2026 at the owner's request: their stored record lost to market pricing.
+ */
 export function NextDecisionCompare({ fitted, fitting }: { fitted: FittedOutlook | undefined; fitting: boolean }) {
-  const ai = useQuery({ queryKey: ['ai-predictions'], queryFn: fetchAIPredictions, staleTime: 1000 * 60 * 30, retry: 1 });
-
-  const aiProbs = (b: Bank): Probs | null => {
-    const p = ai.data?.[b === 'FED' ? 'fed' : 'ecb'];
-    return p ? { hike: p.hike_probability, hold: p.hold_probability, cut: p.cut_probability } : null;
-  };
   const d = fitted?.disagreement;
 
   return (
@@ -59,8 +54,6 @@ export function NextDecisionCompare({ fitted, fitting }: { fitted: FittedOutlook
                 {d && d.n > 0 && ` When they disagreed before, ours was right ${d.oursRight} and the market ${d.marketRight} of ${d.n} times.`}
               </p>
             )}
-            <View title="AI model" note="Gemini reading the scores, calendar and short rates" probs={aiProbs(b)} loading={ai.isLoading}
-              empty="Unavailable right now." />
           </div>
         );
       })}

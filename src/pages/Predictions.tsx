@@ -11,22 +11,20 @@ import { useEdgeHorizon } from '@/hooks/useEdgeHorizon';
 import { EdgeHorizonPanel } from '@/components/edge/EdgeHorizonPanel';
 import type { Item } from '@/lib/edge-signals';
 import { getCachedSentimentItems } from '@/lib/api/sentiment';
-import { fetchAIPredictions, toPredictionOutput, toCurrencyPrediction, toTreasuryPrediction } from '@/lib/api/predictions';
+import { fetchAIPredictions, toCurrencyPrediction, toTreasuryPrediction } from '@/lib/api/predictions';
 
+/** Gemini's EUR/USD and 10-year views; its Fed/ECB next-meeting odds were removed Dec 2026 (they lost to market pricing). */
 function AiOutlook() {
   const { data: ai, isLoading } = useQuery({ queryKey: ['ai-predictions'], queryFn: fetchAIPredictions, staleTime: 1000 * 60 * 30, retry: 1 });
-  const fed = ai ? toPredictionOutput(ai.fed, 'FED') : null;
-  const ecb = ai ? toPredictionOutput(ai.ecb, 'ECB') : null;
-  const eurusd = ai ? toCurrencyPrediction(ai.eurusd) : null;
-  if (isLoading) return <Skeleton className="h-64 w-full" />;
-  if (!fed || !ecb || !eurusd) return <p className="rounded-xl border border-border bg-card p-4 text-center text-xs text-muted-foreground">AI outlook unavailable right now.</p>;
+  const eurusd = ai?.eurusd ? toCurrencyPrediction(ai.eurusd) : null;
+  if (isLoading) return <Skeleton className="h-48 w-full" />;
+  if (!eurusd) return <p className="rounded-xl border border-border bg-card p-4 text-center text-xs text-muted-foreground">AI market view unavailable right now.</p>;
   return (
     <PredictionPanel
-      fedPrediction={fed} ecbPrediction={ecb} currencyPrediction={eurusd}
+      currencyPrediction={eurusd}
       treasuryPrediction={ai?.us10y ? toTreasuryPrediction(ai.us10y) : undefined}
-      fedReasoning={ai?.fed.reasoning} ecbReasoning={ai?.ecb.reasoning}
       eurusdReasoning={ai?.eurusd.reasoning} us10yReasoning={ai?.us10y?.reasoning}
-      generatedAt={ai?.generated_at} dataSummary={ai?.data_summary}
+      generatedAt={ai?.generated_at}
     />
   );
 }
@@ -42,7 +40,7 @@ const Predictions = () => {
       <div>
         <h1 className="text-xl font-semibold">Predictions</h1>
         <p className="text-xs text-muted-foreground mt-0.5">
-          The next decision three ways, and how each has scored against the decisions that followed. For the next meeting the
+          The next decision two ways, our model and the market, and how each has scored against the decisions that followed. For the next meeting the
           market&rsquo;s pricing has been the best guide; where our reading of the committee adds to it is over the next 3 and 6 months.
         </p>
       </div>
@@ -67,7 +65,7 @@ const Predictions = () => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">More views</h3>
           <TabsList className="h-8 max-w-full overflow-x-auto justify-start">
-            <TabsTrigger value="outlook" className="text-xs h-7">AI outlook</TabsTrigger>
+            <TabsTrigger value="outlook" className="text-xs h-7">AI market view</TabsTrigger>
             <TabsTrigger value="market" className="text-xs h-7">Market pricing</TabsTrigger>
           </TabsList>
         </div>

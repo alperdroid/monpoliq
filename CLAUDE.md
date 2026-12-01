@@ -35,10 +35,13 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   null, never estimated. Cached 4h in analysis_cache. monetary-intelligence (v8) also gets the published short rates
   against the policy rate (fetchCurve, _shared/market-data.ts) and is told that moves are common (Fed 30 of 80
   meetings, ECB 21 of 79 since 2017): its old prompt leaned on "sound cautious while holding" and called a hold
-  before every 2026 hike.
+  before every 2026 hike. Its Fed/ECB next-meeting odds are no longer shown anywhere (Predictions comparison, AI
+  outlook, Dashboard AI view and its CIE widget, track record, ois-curve model path): removed Dec 2026 at the owner's
+  request because their stored record lost to market pricing. The site shows only its EUR/USD and US 10-year views
+  ("AI market view", untested).
 - Market rates come from _shared/market-data.ts only: FRED (DFF, DFEDTARU, DTB3, DTB6, DGS1, DGS2; API key, else the
   public fredgraph CSV) and the ECB Data Portal (€STR, DFR, AAA spot curve). ois-curve is built from it with no AI
-  (market curve vs the model's next-meeting path). Never ask a model for rates or prices.
+  (market curve only; the AI model path was removed Dec 2026). Never ask a model for rates or prices.
   market-history returns the curve (~2 years), short6m (6-month since 2016-09: DTB6 and AAA SR_6M, the fitted
   model) and edge.ECB (AAA 3M/1Y/2Y and Euribor 6M/1Y monthly averages, dated at the month end by atMonthEnd(), since
   2016-09: the edge signals' benchmark). Browser fallback (src/lib/market-history-client.ts, loaded through
@@ -100,7 +103,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   changed role (Lane, Vujčić, Williams) has one entry per role, the earlier listed first.
 - dissent_history (FED) is rebuilt from the FOMC statements by sentiment-analysis mode 'rebuild-dissents' (admin; dry run
   unless apply; fomcDissents() in _shared/text-signals.ts). Do not enter dissents by hand.
-- Prediction track record (src/lib/track-record.ts): stored AI predictions scored against recorded decisions.
+- Prediction track record (src/lib/track-record.ts): stored AI predictions scored against recorded decisions (no longer
+  shown since the AI odds were removed; the panel shows the fitted models).
   Fitted models (src/lib/empirical-model.ts, no AI), owner's choice Nov 2026 ("option 1"), shown side by side on
   Predictions and the Dashboard: OUR MODEL = the published index (headline: words, data, rate actions) + direction of the
   last move; MARKET-IMPLIED = the 6-month rate minus the policy rate (Fed range midpoint, ECB deposit rate; null when the
