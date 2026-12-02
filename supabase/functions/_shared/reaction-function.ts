@@ -13,7 +13,7 @@
 // + financial stress (NFCI / CISS); + market pricing (2-year rate minus policy rate). Stress made the long-run
 // responses unstable and the record worse; market pricing helped the one-month forecast but left no meaningful rule
 // (smoothing above 1). As a forecaster the rule barely beats "no change" a month ahead, and over six months market
-// pricing calls the direction better (Fed 72 vs 44 of 86 moves): it is a benchmark of the bank's own past behaviour.
+// pricing calls the direction better (Fed: market 88 vs rule 65 of 103 moves, Dec 2026): it is a benchmark of the bank's own past behaviour.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface Obs { date: string; value: number }

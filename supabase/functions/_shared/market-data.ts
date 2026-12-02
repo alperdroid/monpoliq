@@ -8,6 +8,8 @@
 // levels sit somewhat above pure rate expectations. Day-to-day CHANGES are clean pricing signals.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { EUROSTAT_SERIES, eurostatUrl, parseJsonStat } from './eurostat-history.ts';
+
 export interface Obs { date: string; value: number }
 export type Tenor = 'Spot' | '3M' | '6M' | '1Y' | '2Y';
 export const TENOR_DAYS: Record<Tenor, number> = { Spot: 1, '3M': 91, '6M': 182, '1Y': 365, '2Y': 730 };
@@ -112,6 +114,24 @@ export async function fetchSeries(spec: SeriesSpec, start: string, fredKey?: str
     console.log(`market data ${spec.id} unavailable:`, e instanceof Error ? e.message : e);
     return [];
   }
+}
+
+/**
+ * Euro-area HICP inflation (annual rate, monthly): the ECB's series, continued from Eurostat for the months it does not
+ * have (it ends in 2025, before Bulgaria's entry). Not a market rate: the policy-rule corners' inflation input.
+ */
+export async function euroHicp(start = '1998-01'): Promise<Obs[]> {
+  const ecbObs = await fetchSeries({ tenor: 'Spot', id: 'ICP/M.U2.N.000000.4.ANR', source: 'ECB', label: 'HICP' }, start);
+  const last = ecbObs.map(o => o.date.slice(0, 7)).sort().pop() ?? '0000-00';
+  try {
+    const spec = EUROSTAT_SERIES.find(s => s.met === 'HICP')!;
+    const r = await fetch(eurostatUrl(spec, last));
+    if (r.ok) {
+      const more = parseJsonStat(await r.json()).filter(o => o.period.slice(0, 7) > last).map(o => ({ date: o.period.slice(0, 7), value: o.value }));
+      return [...ecbObs, ...more];
+    }
+  } catch (e) { console.log('Eurostat HICP unavailable:', e instanceof Error ? e.message : e); }
+  return ecbObs;
 }
 
 export interface CurvePoint { tenor: Tenor; rate: number | null; date: string | null; series: string; label: string }

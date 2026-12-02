@@ -63,6 +63,18 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   page says so. It
   replaced fixed coefficients from an external notebook, fixed "regime probabilities" and a US corporate yield used as
   the euro credit spread. Never paste coefficients back in; rates come through _shared/market-data.ts.
+- Taylor Rule Corner (src/components/predictions/TaylorRulePanel.tsx; edge function taylor-rule; logic in _shared/taylor-rules.ts;
+  no AI; rebuilt Dec 2026 at the owner's request): what the standard published rules prescribe, the same rules for both banks:
+  Taylor (1993) r* + π + 0.5(π − 2) + 0.5·gap; balanced approach (Yellen 2012) with 1.0 on the gap; first difference
+  (Orphanides 2003) from the rate 3 months before + 0.5(π − 2) + 0.5·(gap − gap a year before); and Taylor with r* fixed at 2%
+  to show what r* does. π: Fed core PCE, ECB HICP (euroHicp() in _shared/market-data.ts: ECB series, continued from Eurostat),
+  one month late. r* and the output gap: Holston–Laubach–Williams (New York Fed .xlsx, read by _shared/hlw.ts by its headers),
+  one quarter late, latest carried forward. Rate: effective fed funds; ECB overnight rate (EONIA, €STR from Oct 2019); monthly
+  averages. Record since 2000 off the lower bound (rate < 0.3): distance to the rate set, and 6-month direction against market
+  pricing (2-year minus the rate); market pricing called it better than every rule (Fed 117 vs 93 of 147 for Taylor). Cached
+  12h ('taylor_rules_v2'). It replaced r* = 2% and fixed natural unemployment rates, unemployment used as the output gap without
+  Okun's factor, a "Yellen rule" with 1.0 on inflation, and a static regression that duplicated the Empirical Policy Corner.
+  Never fit it to the decisions (that is the Empirical corner) and never paste r* or gaps in: they come from the HLW file.
 - Edge over market pricing, 3 and 6 months (Edge Signals panel 1; src/lib/edge-horizon.ts, no AI; asked for by the owner
   Dec 2026): per bank, month by month since 2017, the market benchmark (all we can get, same for both horizons, not
   picked by results: Fed bills 3M/6M + Treasuries 1Y/2Y; ECB AAA 3M–2Y + Euribor 6M/1Y; each minus the policy rate,
@@ -232,3 +244,4 @@ deno run --allow-read supabase/functions/_shared/tests/modes_test.ts            
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
 deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (11/11)
+deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (14/14)

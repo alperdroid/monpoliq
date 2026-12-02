@@ -1,0 +1,99 @@
+// Run: deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts
+import { xlsxSheet, parseHlw, zipEntries, HLW_SHEET, type HlwPoint } from '../hlw.ts';
+import { buildTaylorPanel, hlwKnownIn, monthlyMean, ruleRecord, RULES, taylorRules, FLOOR, type TaylorRow } from '../taylor-rules.ts';
+import { monthRange, type Obs } from '../reaction-function.ts';
+
+let pass = 0, total = 0;
+const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
+const near = (a: number | null | undefined, b: number, tol = 1e-9) => a != null && Math.abs(a - b) < tol;
+
+// ── a small .xlsx built here: a zip of deflated XML parts, laid out like the New York Fed's file ──
+async function deflate(s: string): Promise<Uint8Array> {
+  const stream = new Blob([new TextEncoder().encode(s)]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function zip(files: Record<string, string>): Promise<Uint8Array> {
+  const enc = new TextEncoder(), parts: Uint8Array[] = [], central: Uint8Array[] = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const nb = enc.encode(name), data = await deflate(text), raw = enc.encode(text).length;
+    const local = new Uint8Array(30 + nb.length), lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(8, 8, true); lv.setUint32(18, data.length, true); lv.setUint32(22, raw, true); lv.setUint16(26, nb.length, true);
+    local.set(nb, 30);
+    const cd = new Uint8Array(46 + nb.length), cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(10, 8, true); cv.setUint32(20, data.length, true); cv.setUint32(24, raw, true);
+    cv.setUint16(28, nb.length, true); cv.setUint32(42, offset, true); cd.set(nb, 46);
+    parts.push(local, data); central.push(cd); offset += local.length + data.length;
+  }
+  const cdSize = central.reduce((s, c) => s + c.length, 0);
+  const end = new Uint8Array(22), ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, central.length, true); ev.setUint16(10, central.length, true); ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+  const all = [...parts, ...central, end], out = new Uint8Array(all.reduce((s, p) => s + p.length, 0));
+  let p = 0; for (const a of all) { out.set(a, p); p += a.length; }
+  return out;
+}
+const strings = ['Natural Rate (r*)', 'Output Gap', 'Date', 'US', 'Canada', 'Euro Area', 'NA', 'info'];
+const s = (col: string, row: number, text: string) => `<c r="${col}${row}" t="s"><v>${strings.indexOf(text)}</v></c>`;
+const n = (col: string, row: number, v: number) => `<c r="${col}${row}"><v>${v}</v></c>`;
+const sheet = `<worksheet><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>Final data point: 2026Q2</t></is></c></row>
+<row r="2">${s('E', 2, 'Natural Rate (r*)')}${s('I', 2, 'Output Gap')}</row>
+<row r="3">${s('A', 3, 'Date')}${s('E', 3, 'US')}${s('F', 3, 'Canada')}${s('G', 3, 'Euro Area')}${s('I', 3, 'US')}${s('J', 3, 'Canada')}${s('K', 3, 'Euro Area')}</row>
+<row r="4">${n('A', 4, 45748)}${n('E', 4, 1.2)}${n('F', 4, 1.9)}${s('G', 4, 'NA')}${n('I', 4, -0.5)}${n('J', 4, 1)}${s('K', 4, 'NA')}</row>
+<row r="5">${n('A', 5, 46113)}${n('E', 5, 1.0086)}${n('F', 5, 1.76)}${n('G', 5, 0.0855)}${n('I', 5, -0.1138)}${n('J', 5, 1.45)}${n('K', 5, -0.1818)}</row>
+</sheetData></worksheet>`;
+const file = await zip({
+  'xl/workbook.xml': `<workbook><sheets><sheet name="info" sheetId="8" r:id="rId1"/><sheet name="HLW Estimates" sheetId="6" r:id="rId2"/></sheets></workbook>`,
+  'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>`,
+  'xl/sharedStrings.xml': `<sst>${strings.map(t => `<si><t>${t}</t></si>`).join('')}</sst>`,
+  'xl/worksheets/sheet1.xml': `<worksheet><sheetData><row r="1">${s('A', 1, 'info')}</row></sheetData></worksheet>`,
+  'xl/worksheets/sheet2.xml': sheet,
+});
+check('zip: every entry found by name', [...zipEntries(file).keys()].length === 5 && zipEntries(file).has('xl/worksheets/sheet2.xml'));
+const rows = await xlsxSheet(file, HLW_SHEET);
+check('xlsx: the sheet found by its name, shared and inline strings read', rows[0].A === 'Final data point: 2026Q2' && rows[2].G === 'Euro Area' && rows[4].E === '1.0086');
+const us = parseHlw(rows, 'US'), ea = parseHlw(rows, 'Euro Area');
+check('HLW: columns found by their headers; Excel dates to quarters', us.length === 2 && us[1].start === '2026-04' && us[0].start === '2025-04' && near(us[1].rstar, 1.0086) && near(us[1].gap, -0.1138),
+  JSON.stringify(us));
+check('HLW: "NA" quarters left out (euro area starts later)', ea.length === 1 && near(ea[0].rstar, 0.0855) && near(ea[0].gap, -0.1818));
+
+// ── timing: what was known in each month ──
+const hlw: HlwPoint[] = [{ start: '2026-01', rstar: 1, gap: 0 }, { start: '2026-04', rstar: 1.1, gap: -0.2 }];
+check('HLW known in a month: the quarter before its quarter, else the latest', hlwKnownIn(hlw, '2026-04')?.start === '2026-01' && hlwKnownIn(hlw, '2026-07')?.start === '2026-04'
+  && hlwKnownIn(hlw, '2026-12')?.start === '2026-04' && hlwKnownIn(hlw, '2026-03') === null);
+check('monthly mean of daily rates', near(monthlyMean([{ date: '2020-01-02', value: 1 }, { date: '2020-01-30', value: 2 }, { date: '2020-02-03', value: 5 }]).get('2020-01'), 1.5));
+
+// ── the rules ──
+const row = (o: Partial<TaylorRow>): TaylorRow => ({ month: '2026-06', rate: 3, infl: 3, rstar: 1, gap: -1, hlwQuarter: '2026Q1', gapYearBefore: 0, rateBefore: 2.5, market: 3.2, ...o });
+const f = Object.fromEntries(RULES.map(r => [r.id, r.f]));
+check('Taylor (1993): r* + π + 0.5(π − 2) + 0.5·gap', near(f.taylor(row({})), 1 + 3 + 0.5 - 0.5));
+check('balanced approach: twice the weight on the gap', near(f.balanced(row({})), 1 + 3 + 0.5 - 1));
+check('first difference: from the rate 3 months before, by the inflation gap and the change in the output gap', near(f.first_difference(row({})), 2.5 + 0.5 - 0.5)
+  && f.first_difference(row({ rateBefore: null })) === null);
+check('Taylor with r* fixed at 2%', near(f.taylor_fixed(row({})), 2 + 3 + 0.5 - 0.5));
+
+// ── panel and record on made-up data (from 1999: the first month with inflation a year on, published a month late, is Feb 2000) ──
+const months = monthRange('1999-01', '2010-12');
+const rate = months.map((_, i) => 3 + 2 * Math.sin(i / 10));
+const obs = (xs: number[], daily = false): Obs[] => xs.map((v, i) => ({ date: daily ? `${months[i]}-15` : months[i], value: v }));
+const idx = months.map((_, i) => 100 * 1.02 ** (i / 12));
+const quarters: HlwPoint[] = months.filter(m => ['01', '04', '07', '10'].includes(m.slice(5))).map(m => ({ start: m, rstar: 1, gap: 0 }));
+const panel = buildTaylorPanel('FED', { rate: obs(rate, true), inflation: obs(idx), hlw: quarters, market: obs(rate.map(r => r + 0.1)) });
+const p = panel.find(r => r.month === '2005-06')!;
+check('Fed: core PCE index year on year, one month late; HLW one quarter late', near(p.infl, 2, 1e-9) && p.hlwQuarter === '2005Q1' && near(p.rateBefore, rate[months.indexOf('2005-03')]),
+  JSON.stringify(p));
+// a rule that sits above the rate exactly when it is about to rise calls every move
+const leading = (r: TaylorRow) => { const i = months.indexOf(r.month); return rate[i + 6] != null ? r.rate + Math.sign(rate[i + 6] - r.rate) : null; };
+const rec = ruleRecord(panel, leading);
+check('record: a rule on the side the rate moved to calls every move', rec.direction.moves > 20 && rec.direction.right === rec.direction.moves && rec.fit.from === '2000-02',
+  JSON.stringify(rec));
+const floored = panel.map(r => (r.month >= '2003-01' && r.month < '2004-01' ? { ...r, rate: 0.1 } : r));
+check('record: months at the lower bound left out', ruleRecord(floored, leading).fit.n === rec.fit.n - floored.filter(r => r.rate < FLOOR && r.month >= '2000-01').length);
+const res = taylorRules('FED', { rate: obs(rate, true), inflation: obs(idx), hlw: quarters, market: obs(rate.map(r => r + 0.1)) });
+const t = res.rules.find(r => r.id === 'taylor')!;
+// inflation 2%, r* 1, gap 0: the Taylor rule says 3%
+check('reading: latest month, inputs, prescription and gap', res.as_of === '2010-12' && near(res.inputs.rstar, 1) && near(t.prescription, 3, 1e-6)
+  && t.gap_bp === Math.round((3 - rate[rate.length - 1]) * 100) && res.series[0].month === '2000-02',
+  JSON.stringify({ as_of: res.as_of, inputs: res.inputs, t: t.prescription, gap: t.gap_bp, actual: res.actual_rate }));
+
+console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

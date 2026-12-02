@@ -3,8 +3,7 @@
 // No AI, no pasted coefficients. Rates and curves come through _shared/market-data.ts; euro-area HICP after the
 // ECB's series ends (Bulgaria's entry, 2026) from Eurostat. Cached 12 hours in analysis_cache.
 
-import { fetchSeries, type Obs, type SeriesSpec } from '../_shared/market-data.ts';
-import { EUROSTAT_SERIES, eurostatUrl, parseJsonStat } from '../_shared/eurostat-history.ts';
+import { euroHicp, fetchSeries, type SeriesSpec } from '../_shared/market-data.ts';
 import { reactionFunction, type ReactionResult } from '../_shared/reaction-function.ts';
 
 const corsHeaders = {
@@ -21,20 +20,6 @@ const SUPABASE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const fred = (id: string): SeriesSpec => ({ tenor: 'Spot', id, source: 'FRED', label: id });
 const ecb = (id: string): SeriesSpec => ({ tenor: 'Spot', id, source: 'ECB', label: id });
 
-/** Euro-area HICP: the ECB's series, continued from Eurostat for the months it does not have yet. */
-async function euroHicp(): Promise<Obs[]> {
-  const ecbObs = await fetchSeries(ecb('ICP/M.U2.N.000000.4.ANR'), '1998-01');
-  const last = ecbObs.map(o => o.date.slice(0, 7)).sort().pop() ?? '0000-00';
-  try {
-    const spec = EUROSTAT_SERIES.find(s => s.met === 'HICP')!;
-    const r = await fetch(eurostatUrl(spec, last));
-    if (r.ok) {
-      const more = parseJsonStat(await r.json()).filter(o => o.period.slice(0, 7) > last).map(o => ({ date: o.period.slice(0, 7), value: o.value }));
-      return [...ecbObs, ...more];
-    }
-  } catch (e) { console.log('Eurostat HICP unavailable:', e instanceof Error ? e.message : e); }
-  return ecbObs;
-}
 
 async function compute() {
   const fredKey = Deno.env.get('FRED_API_KEY') || undefined;
