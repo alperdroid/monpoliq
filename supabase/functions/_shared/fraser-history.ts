@@ -75,16 +75,23 @@ export interface FraserItem {
   president: string; bank: string; date: string; title: string; item: string; text_url: string | null; pdf_url: string | null;
 }
 
-/** An item's metadata record (metadata.php?type=item&id=…&json=1): date, title and where its text is. */
+/**
+ * An item's metadata record (metadata.php?type=item&id=…&json=1): date, title and where its text is. Only documents:
+ * some items are videos of an event (Kaplan, 2017: an .mp4 of 60–160MB in the "PDF" field, no text), and reading one
+ * took the edge function past its memory allowance.
+ */
 export function itemFromMetadata(meta: Record<string, any>, c: FraserCollection): FraserItem | null {
   const date = String(meta?.originInfo?.sortDate ?? '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const media: string[] = [meta?.physicalDescription?.internetMediaType ?? []].flat().map(String);
+  const pdf = String(meta?.location?.pdfUrl?.[0] ?? '');
+  if ((media.length && !media.includes('application/pdf')) || (pdf && !/\.pdf$/i.test(pdf))) return null;
   const title = String(meta?.titleInfo?.[0]?.title ?? '').replace(/\s+/g, ' ').trim();
   const id = String(meta?.recordInfo?.recordIdentifier?.[0] ?? '');
   if (!title || !id) return null;
   return {
     president: c.president, bank: c.bank, date, title, item: id,
-    text_url: meta?.location?.textUrl?.[0] ?? null, pdf_url: meta?.location?.pdfUrl?.[0] ?? null,
+    text_url: meta?.location?.textUrl?.[0] ?? null, pdf_url: pdf || null,
   };
 }
 
@@ -95,7 +102,7 @@ export const fraserTitle = (it: Pick<FraserItem, 'president' | 'title'>) => `${i
 export function fraserEntries(index: FraserItem[], year: number): FraserItem[] {
   const byName = new Map(FRASER_COLLECTIONS.map(c => [c.president, c]));
   return index
-    .filter(it => +it.date.slice(0, 4) === year && (it.text_url || it.pdf_url))
+    .filter(it => +it.date.slice(0, 4) === year && (it.text_url || it.pdf_url) && (!it.pdf_url || /\.pdf$/i.test(it.pdf_url)))
     .filter(it => { const c = byName.get(it.president); return !!c && countsOn(c, it.date); })
     .sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
 }

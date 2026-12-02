@@ -112,7 +112,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   (else the PDF). Only voters: in office (FRASER_COLLECTIONS since/until) and in a year their bank votes (countsOn); New
   York is left to BIS; non-voting presidents stay out (owner, Dec 2026). FRASER lists items only through page scripts and
   per-item metadata (~1,000 requests), so the kept items are indexed offline: scripts/build-fraser-index.ts writes
-  _shared/fraser_index.json (287 speeches, Dec 2026; rerun it to pick up FRASER's later additions, which lag by months).
+  _shared/fraser_index.json (284 speeches, Dec 2026; rerun it to pick up FRASER's later additions, which lag by months).
+  Documents only (itemFromMetadata): three 2017 Kaplan items are videos (.mp4 of 60–160MB in the PDF field, no text);
+  reading one ran the edge function out of memory (HTTP 546). fetchPageText never loads video/audio/image or a body over
+  MAX_PAGE_BYTES (25MB, readCapped).
   Not found without FRASER's API key: Bullard, Kashkari, Schmid. Source 'Member Speech (FRASER)', rows tagged
   backfill:fraser-history. src/test/fraser-roster.test.ts checks the roster gives every indexed speech to its president, as a
   voter on the day. After all backfills the Fed has ~110–180 communications a year against ~230–430 for the ECB: the FOMC
@@ -211,4 +214,4 @@ deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts      
 deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
-deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (10/10)
+deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)

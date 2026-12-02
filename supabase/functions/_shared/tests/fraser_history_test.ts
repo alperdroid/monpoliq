@@ -24,6 +24,9 @@ const it = itemFromMetadata(meta, mester)!;
 check('item metadata: date, title, text and PDF', it.date === '2020-02-14' && it.title === 'Modernizing Our Payments System' && it.item === '669904'
   && !!it.text_url?.endsWith('.txt') && !!it.pdf_url?.endsWith('.pdf'));
 check('item without a date is dropped', itemFromMetadata({ ...meta, originInfo: {} }, mester) === null);
+check('a video item is dropped (Kaplan 2017: an .mp4 in the PDF field, no text)',
+  itemFromMetadata({ ...meta, physicalDescription: { internetMediaType: ['video/mp4'] } }, mester) === null
+  && itemFromMetadata({ ...meta, location: { ...meta.location, pdfUrl: ['https://fraser.stlouisfed.org/docs/x/kaplan_laborforce20170405.mp4'] } }, mester) === null);
 check('title in the "Name: Title" form', fraserTitle(it) === 'Loretta J. Mester: Modernizing Our Payments System');
 
 const idx: FraserItem[] = [it, { ...it, date: '2019-03-01', item: '1' }, { ...it, president: 'Someone Else', item: '2' }, { ...it, text_url: null, pdf_url: null, item: '3' }];
@@ -31,7 +34,8 @@ const e2020 = fraserEntries(idx, 2020);
 check('year entries: voting year only, known presidents, readable', e2020.length === 1 && e2020[0].item === '669904' && fraserEntries(idx, 2019).length === 0);
 
 const built = JSON.parse(await Deno.readTextFile(new URL('../fraser_index.json', import.meta.url)));
-const bad = (built.items as FraserItem[]).filter(x => { const c = FRASER_COLLECTIONS.find(k => k.president === x.president); return !c || !countsOn(c, x.date) || !(x.text_url || x.pdf_url); });
-check('the built index holds only speeches that count', built.items.length > 200 && bad.length === 0, `${built.items.length} items, ${bad.length} wrong`);
+const bad = (built.items as FraserItem[]).filter(x => { const c = FRASER_COLLECTIONS.find(k => k.president === x.president);
+  return !c || !countsOn(c, x.date) || !(x.text_url || x.pdf_url) || (!!x.pdf_url && !/\.pdf$/i.test(x.pdf_url)); });
+check('the built index holds only speeches that count, as documents', built.items.length > 200 && bad.length === 0, `${built.items.length} items, ${bad.length} wrong`);
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

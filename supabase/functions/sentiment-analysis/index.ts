@@ -493,22 +493,45 @@ export function isReadableProse(text: string, minWords = 300): boolean {
   return hits / words.length >= 0.05;
 }
 
+// A page or PDF larger than this, or any video, audio or image, is not read: a 125MB video behind a document link
+// (FRASER, Dec 2026) took the edge function past its memory allowance.
+const MAX_PAGE_BYTES = 25_000_000;
+
+/** The body, or null when it is larger than `max` (stops reading as soon as it is). */
+async function readCapped(r: Response, max: number): Promise<Uint8Array | null> {
+  if (Number(r.headers.get('content-length') || 0) > max) { await r.body?.cancel().catch(() => {}); return null; }
+  if (!r.body) return new Uint8Array(await r.arrayBuffer());
+  const reader = r.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) { await reader.cancel().catch(() => {}); return null; }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
+}
+
 async function fetchPageText(url: string): Promise<string> {
   try {
     const r = await sf(url, 15000);
     if (!r || !r.ok) return '';
     const ct = (r.headers.get('content-type') || '').toLowerCase();
+    if (/^(video|audio|image)\//.test(ct)) { await r.body?.cancel().catch(() => {}); return ''; }
     const isPdf = ct.includes('pdf') || url.toLowerCase().endsWith('.pdf');
+    const raw = await readCapped(r, MAX_PAGE_BYTES);
+    if (!raw) { console.log('page too large, not read:', url); return ''; }
     let text: string;
-    let bytes = 0;
+    const bytes = raw.length;
     if (isPdf) {
-      const raw = new Uint8Array(await r.arrayBuffer());
-      bytes = raw.length;
       text = await extractPdfText(raw);
     } else {
-      const html = await r.text();
-      bytes = html.length;
-      text = extractText(html);
+      text = extractText(new TextDecoder().decode(raw));
     }
     // Register how this exact text version was produced so the score written
     // from it can cite the fetch, the reader and the parser settings used.
