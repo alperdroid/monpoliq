@@ -47,6 +47,19 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   2016-09: the edge signals' benchmark). Browser fallback (src/lib/market-history-client.ts, loaded through
   src/lib/api/market-history.ts) when the function cannot be reached or lacks a series: US Treasury daily par yield
   curve (6 Mo column), the ECB Data Portal for the ECB series.
+- Empirical Policy Corner (src/components/predictions/EmpiricalPolicyPanel.tsx; edge function policy-reaction; logic in
+  _shared/reaction-function.ts; no AI; rebuilt Dec 2026 at the owner's request): each bank's inertial reaction function
+  (Clarida–Galí–Gertler) re-estimated from published data on every refresh (cached 12h, 'policy_reaction_v16'):
+  i(t+1) = c + ρ·i(t) + a·(inflation − 2) + b·slack, monthly since 1999, months at the lower bound left out, inputs as
+  published by each month end (Fed: core PCE one month late, CBO natural rate minus unemployment one month late; ECB:
+  HICP one month late, spliced from Eurostat after the ECB series ends in 2025; euro-area unemployment two months late
+  against its own 10-year average). Shows the rule-implied ("desired") rate i* = (c + a·π + b·slack)/(1 − ρ), the gap to
+  the actual rate, next month's rule rate, contributions, long-run responses, and a walk-forward record from 2005 (one
+  month against "no change"; six-month direction of the rule's gap against market pricing). Chosen from three versions
+  fixed in advance: + financial stress (NFCI/CISS) made it unstable and worse; + market pricing helped one month ahead but
+  left no steady state. It is a benchmark, not a forecaster (Fed direction: market 88 vs rule 65 of 103 moves). It
+  replaced fixed coefficients from an external notebook, fixed "regime probabilities" and a US corporate yield used as
+  the euro credit spread. Never paste coefficients back in; rates come through _shared/market-data.ts.
 - Edge over market pricing, 3 and 6 months (Edge Signals panel 1; src/lib/edge-horizon.ts, no AI; asked for by the owner
   Dec 2026): per bank, month by month since 2017, the market benchmark (all we can get, same for both horizons, not
   picked by results: Fed bills 3M/6M + Treasuries 1Y/2Y; ECB AAA 3M–2Y + Euribor 6M/1Y; each minus the policy rate,
@@ -215,3 +228,4 @@ deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts 
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
+deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (9/9)

@@ -1,0 +1,240 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Empirical policy reaction functions (Empirical Policy Corner; no AI). Re-estimated from published data on each
+// refresh, so nothing here is a pasted coefficient.
+//
+//   i(t+1) = c + ρ·i(t) + a·inflation gap(t) + b·slack(t) + e        (monthly, end of month)
+//
+// the inertial rule of Clarida, Galí and Gertler (2000): the bank moves part of the way each month towards the rate
+// its past behaviour implies for current inflation and slack, the "desired rate" i* = (c + a·π + b·slack)/(1 − ρ).
+// Only what was published by the end of month t is used (inflation one month late; euro-area unemployment two months
+// late). Months at the lower bound are left out of the fit: there the rate cannot follow the rule down.
+//
+// Chosen Dec 2026 from three nested specifications fixed in advance, judged walk-forward from 2005: the macro rule;
+// + financial stress (NFCI / CISS); + market pricing (2-year rate minus policy rate). Stress made the long-run
+// responses unstable and the record worse; market pricing helped the one-month forecast but left no meaningful rule
+// (smoothing above 1). As a forecaster the rule barely beats "no change" a month ahead, and over six months market
+// pricing calls the direction better (Fed 72 vs 44 of 86 moves): it is a benchmark of the bank's own past behaviour.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface Obs { date: string; value: number }
+export type Bank = 'FED' | 'ECB';
+
+/** Inputs as published (any frequency; dates YYYY-MM or YYYY-MM-DD). */
+export interface RuleData {
+  rate: Obs[];        // policy rate (Fed: effective funds rate; ECB: deposit facility rate)
+  inflation: Obs[];   // Fed: core PCE price index (level); ECB: HICP, annual % change
+  unemployment: Obs[];
+  nairu?: Obs[];      // Fed: CBO natural rate (quarterly); ECB: none (its own 10-year average)
+  market: Obs[];      // 2-year rate (Fed: Treasury; ECB: AAA euro government): the record's comparison
+}
+
+export const RULE_SETTINGS: Record<Bank, {
+  inflationIsIndex: boolean; inflationLag: number; unemploymentLag: number; floor: (r: number) => boolean;
+  inflationLabel: string; slackLabel: string; marketLabel: string; rateLabel: string;
+}> = {
+  FED: { inflationIsIndex: true, inflationLag: 1, unemploymentLag: 1, floor: r => r < 0.3,
+    inflationLabel: 'Core PCE inflation, year on year', slackLabel: 'Unemployment gap (CBO natural rate minus unemployment)',
+    marketLabel: '2-year Treasury', rateLabel: 'Effective fed funds rate' },
+  ECB: { inflationIsIndex: false, inflationLag: 1, unemploymentLag: 2, floor: r => r <= 0,
+    inflationLabel: 'HICP inflation, year on year', slackLabel: 'Unemployment gap (10-year average minus unemployment)',
+    marketLabel: '2-year AAA euro government', rateLabel: 'Deposit facility rate' },
+};
+
+export const INFLATION_TARGET = 2;
+export const WALK_FORWARD_FROM = '2005-01';
+const MIN_TRAIN = 60;
+
+const ym = (d: string) => d.slice(0, 7);
+
+/** The month's last observation (daily or monthly series). */
+export function monthlyLast(obs: Obs[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const o of [...obs].sort((a, b) => a.date.localeCompare(b.date))) m.set(ym(o.date), o.value);
+  return m;
+}
+
+export function monthRange(from: string, to: string): string[] {
+  const out: string[] = [];
+  let [y, mo] = from.split('-').map(Number);
+  for (;;) {
+    const k = `${y}-${String(mo).padStart(2, '0')}`;
+    if (k > to) return out;
+    out.push(k);
+    if (++mo > 12) { mo = 1; y++; }
+  }
+}
+
+const ffill = (m: Map<string, number>, months: string[]) => {
+  const o = new Map<string, number>();
+  let last: number | undefined;
+  for (const k of months) { if (m.has(k)) last = m.get(k); if (last != null) o.set(k, last); }
+  return o;
+};
+/** The value published `lag` months before (what was known at the end of the month). */
+const shift = (m: Map<string, number>, months: string[], lag: number) => {
+  const o = new Map<string, number>();
+  months.forEach((k, i) => { if (i >= lag && m.has(months[i - lag])) o.set(k, m.get(months[i - lag])!); });
+  return o;
+};
+
+export interface PanelRow { month: string; rate: number; inflGap: number; slack: number; market: number | null; floor: boolean }
+
+/** One row per month with everything known at its end; months missing an input are left out. */
+export function buildPanel(bank: Bank, d: RuleData): PanelRow[] {
+  const s = RULE_SETTINGS[bank];
+  const rate = monthlyLast(d.rate);
+  const last = [...rate.keys()].sort().pop();
+  if (!last) return [];
+  const months = monthRange('1998-01', last);
+  let infl = monthlyLast(d.inflation);
+  if (s.inflationIsIndex) {
+    const lvl = ffill(infl, months), y = new Map<string, number>();
+    months.forEach((k, i) => { if (i >= 12 && lvl.has(k) && lvl.has(months[i - 12])) y.set(k, (lvl.get(k)! / lvl.get(months[i - 12])! - 1) * 100); });
+    infl = y;
+  }
+  const inflK = shift(infl, months, s.inflationLag);
+  const u = shift(monthlyLast(d.unemployment), months, s.unemploymentLag);
+  let star: Map<string, number>;
+  if (d.nairu?.length) star = ffill(monthlyLast(d.nairu), months);
+  else {
+    // the bank's own 10-year average unemployment (at least 3 years), known at the time
+    star = new Map();
+    months.forEach((k, i) => {
+      const w = months.slice(Math.max(0, i - 119), i + 1).map(x => u.get(x)).filter((v): v is number => v != null);
+      if (w.length >= 36 && u.has(k)) star.set(k, w.reduce((a, b) => a + b, 0) / w.length);
+    });
+  }
+  const mkt = monthlyLast(d.market);
+  const rows: PanelRow[] = [];
+  for (const k of months) {
+    const r = rate.get(k), p = inflK.get(k), un = u.get(k), n = star.get(k);
+    if (r == null || p == null || un == null || n == null) continue;
+    rows.push({ month: k, rate: r, inflGap: p - INFLATION_TARGET, slack: n - un,
+      market: mkt.has(k) ? Math.round((mkt.get(k)! - r) * 1000) / 1000 : null, floor: s.floor(r) });
+  }
+  return rows;
+}
+
+/** Least squares by the normal equations (k ≤ 4 columns). */
+export function ols(X: number[][], y: number[]): number[] {
+  const k = X[0].length;
+  const A = Array.from({ length: k }, () => new Array(k + 1).fill(0));
+  for (let r = 0; r < X.length; r++) for (let i = 0; i < k; i++) {
+    for (let j = 0; j < k; j++) A[i][j] += X[r][i] * X[r][j];
+    A[i][k] += X[r][i] * y[r];
+  }
+  for (let c = 0; c < k; c++) {
+    let p = c;
+    for (let r = c + 1; r < k; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    if (Math.abs(A[c][c]) < 1e-12) throw new Error('singular design');
+    for (let r = 0; r < k; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let q = c; q <= k; q++) A[r][q] -= f * A[c][q]; }
+  }
+  return A.map((row, i) => row[k] / row[i]);
+}
+
+export interface Rule { c: number; rho: number; a: number; b: number; n: number; from: string; to: string }
+
+/** Observations for the fit: month t's rate and inputs, next month's rate; off the lower bound only. */
+export function fitRows(panel: PanelRow[]): { month: string; x: number[]; next: number; rate: number }[] {
+  const out: { month: string; x: number[]; next: number; rate: number }[] = [];
+  for (let i = 0; i + 1 < panel.length; i++) {
+    const r = panel[i], nx = panel[i + 1];
+    if (r.floor || !consecutive(r.month, nx.month)) continue;
+    out.push({ month: r.month, x: [1, r.rate, r.inflGap, r.slack], next: nx.rate, rate: r.rate });
+  }
+  return out;
+}
+const consecutive = (a: string, b: string) => monthRange(a, b).length === 2;
+
+export function estimateRule(rows: { month: string; x: number[]; next: number }[]): Rule {
+  const [c, rho, a, b] = ols(rows.map(r => r.x), rows.map(r => r.next));
+  return { c, rho, a, b, n: rows.length, from: rows[0]?.month ?? '', to: rows[rows.length - 1]?.month ?? '' };
+}
+
+/** The rate the rule settles at for these inputs; null when the rule has no steady state (ρ ≥ 1). */
+export const desiredRate = (rule: Rule, inflGap: number, slack: number): number | null =>
+  rule.rho < 0.995 ? (rule.c + rule.a * inflGap + rule.b * slack) / (1 - rule.rho) : null;
+export const nextMonthRate = (rule: Rule, rate: number, inflGap: number, slack: number) =>
+  rule.c + rule.rho * rate + rule.a * inflGap + rule.b * slack;
+
+export interface Record1M { rmse: number; rmseNoChange: number; r2VsNoChange: number; n: number; from: string }
+export interface Record6M { moves: number; ruleRight: number; marketRight: number; n: number; from: string | null }
+
+/**
+ * Walk-forward: each month from WALK_FORWARD_FROM is predicted by a rule fitted only on earlier months (whose next
+ * month was known). One month ahead against "no change"; and over six months, whether the rule's gap (desired minus
+ * actual) or market pricing (2-year rate minus policy rate) called the direction of each move of 25bp or more.
+ */
+export function walkForward(panel: PanelRow[], from = WALK_FORWARD_FROM): { oneMonth: Record1M; sixMonth: Record6M } {
+  const rows = fitRows(panel);
+  const byMonth = new Map(panel.map((p, i) => [p.month, i]));
+  let sse = 0, sseN = 0, n = 0;
+  let moves = 0, ruleRight = 0, marketRight = 0, n6 = 0;
+  let first: string | null = null, first6: string | null = null;
+  for (const r of rows) {
+    if (r.month < from) continue;
+    const train = rows.filter(t => t.month < r.month);
+    if (train.length < MIN_TRAIN) continue;
+    const rule = estimateRule(train);
+    const pred = nextMonthRate(rule, r.rate, r.x[2], r.x[3]);
+    sse += (pred - r.next) ** 2; sseN += (r.rate - r.next) ** 2; n++; first ??= r.month;
+    const i = byMonth.get(r.month)!, later = panel[i + 6];
+    const star = desiredRate(rule, r.x[2], r.x[3]);
+    if (later && monthRange(r.month, later.month).length === 7 && star != null && panel[i].market != null) {
+      n6++; first6 ??= r.month;
+      const change = later.rate - r.rate;
+      if (Math.abs(change) >= 0.25) {
+        moves++;
+        if (Math.sign(star - r.rate) === Math.sign(change)) ruleRight++;
+        if (Math.sign(panel[i].market!) === Math.sign(change)) marketRight++;
+      }
+    }
+  }
+  const round = (v: number, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
+  return {
+    oneMonth: { rmse: n ? round(Math.sqrt(sse / n)) : NaN, rmseNoChange: n ? round(Math.sqrt(sseN / n)) : NaN,
+      r2VsNoChange: n ? round(1 - sse / sseN) : NaN, n, from: first ?? from },
+    sixMonth: { moves, ruleRight, marketRight, n: n6, from: first6 },
+  };
+}
+
+export interface ReactionResult {
+  bank: Bank;
+  as_of: string;
+  actual_rate: number;
+  desired_rate: number | null;
+  gap_bp: number | null;
+  next_month_rate: number;
+  at_floor: boolean;
+  rule: { smoothing: number; neutral_rate: number | null; inflation_response: number | null; slack_response: number | null; n: number; from: string; to: string };
+  inputs: { inflation_gap: number; slack: number; market_spread: number | null };
+  contributions: { neutral: number | null; inflation: number | null; slack: number | null };
+  labels: { rate: string; inflation: string; slack: string; market: string };
+  record: { oneMonth: Record1M; sixMonth: Record6M };
+}
+
+/** The current reading and its record, for one bank. */
+export function reactionFunction(bank: Bank, d: RuleData): ReactionResult {
+  const panel = buildPanel(bank, d);
+  const rows = fitRows(panel);
+  if (rows.length < MIN_TRAIN) throw new Error(`${bank}: only ${rows.length} months to fit`);
+  const rule = estimateRule(rows);
+  const now = panel[panel.length - 1];
+  const star = desiredRate(rule, now.inflGap, now.slack);
+  const lr = (v: number) => (rule.rho < 0.995 ? v / (1 - rule.rho) : null);
+  const r2 = (v: number | null, dd = 2) => (v == null ? null : Math.round(v * 10 ** dd) / 10 ** dd);
+  const s = RULE_SETTINGS[bank];
+  return {
+    bank, as_of: now.month, actual_rate: now.rate,
+    desired_rate: r2(star), gap_bp: star == null ? null : Math.round((star - now.rate) * 100),
+    next_month_rate: r2(nextMonthRate(rule, now.rate, now.inflGap, now.slack))!,
+    at_floor: now.floor,
+    rule: { smoothing: r2(rule.rho, 3)!, neutral_rate: r2(lr(rule.c)), inflation_response: r2(lr(rule.a)), slack_response: r2(lr(rule.b)),
+      n: rule.n, from: rule.from, to: rule.to },
+    inputs: { inflation_gap: r2(now.inflGap)!, slack: r2(now.slack)!, market_spread: now.market },
+    contributions: { neutral: r2(lr(rule.c)), inflation: r2(lr(rule.a * now.inflGap)), slack: r2(lr(rule.b * now.slack)) },
+    labels: { rate: s.rateLabel, inflation: s.inflationLabel, slack: s.slackLabel, market: s.marketLabel },
+    record: walkForward(panel),
+  };
+}
