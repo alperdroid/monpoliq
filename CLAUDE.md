@@ -98,7 +98,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   the roster with since/until (since = joined the committee).
 - The other rate-setters' history (2017 on) comes from mode 'backfill-bis-history' (bank, year; same routine,
   backfillHistory(..., 'bis'); _shared/bis-history.ts): the BIS central bankers' speeches archive, one zip per year with
-  the texts. Taken by the speaker's own role (rolePhrase: not "former", not "at time of speaking Deputy"), as in the live
+  the texts, read as a stream (bisArchiveEntries: inflated on the fly, CsvStream jumps with native string search, only our
+  rate-setters' rows kept). Never read a year whole in the edge function: the old whole read (~670MB, >1s CPU for the
+  20MB CSV) exceeded its memory/CPU allowance and failed as "non-2xx". The Admin page shows the function's own error and
+  HTTP status (functionError(), src/lib/api/backend-modes.ts). Taken by the speaker's own role (rolePhrase: not "former", not "at time of speaking Deputy"), as in the live
   BIS path: euro-area governors once their country is in the euro area (EURO_AREA_ENTRY), Reserve Bank presidents in
   voting years, which in that archive means the New York Fed president (Dudley, Williams); other regional presidents
   have no archive we can read. Source 'Member Speech (BIS)', rows tagged backfill:bis-history; Bundesbank speeches with an
@@ -207,5 +210,5 @@ deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts      
 deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (20/20)
 deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
-deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (13/13)
+deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (10/10)

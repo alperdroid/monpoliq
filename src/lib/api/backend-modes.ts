@@ -16,3 +16,24 @@ export async function ensureBackendMode(mode: string): Promise<void> {
     throw new Error(`The deployed backend does not have "${mode}" yet (it is older than this page). Redeploy the edge functions, then try again. Nothing was run.`);
   }
 }
+
+/**
+ * The edge function's own message for a failed call. supabase-js reports any non-2xx answer only as "Edge Function
+ * returned a non-2xx status code"; the function's body (its { error }) and the HTTP status say what went wrong.
+ */
+export async function functionError(error: unknown, data?: { error?: unknown } | null): Promise<string> {
+  if (data?.error) return String(data.error);
+  const ctx = (error as { context?: unknown } | null)?.context;
+  if (ctx instanceof Response) {
+    let body = '';
+    try { body = await ctx.clone().text(); } catch { /* no body */ }
+    let msg = body;
+    try { const j = JSON.parse(body); msg = String(j.error ?? j.message ?? j.msg ?? body); } catch { /* not JSON */ }
+    if (ctx.status === 546 || /WORKER_LIMIT|resource limit/i.test(body)) {
+      return `HTTP ${ctx.status}: the edge function ran out of its CPU or memory allowance${msg ? ` (${msg.slice(0, 200)})` : ''}`;
+    }
+    if (ctx.status === 504 || ctx.status === 408) return `HTTP ${ctx.status}: the edge function timed out`;
+    return `HTTP ${ctx.status}${msg ? `: ${msg.slice(0, 300)}` : ''}`;
+  }
+  return String((error as Error | null)?.message ?? error ?? 'unknown error');
+}

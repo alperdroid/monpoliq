@@ -11,7 +11,7 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { FROZEN_MODEL } from '@/lib/scoring-provenance';
-import { ensureBackendMode } from '@/lib/api/backend-modes';
+import { ensureBackendMode, functionError } from '@/lib/api/backend-modes';
 
 /**
  * Admin page for the switch from Gemini scoring to the frozen scorer.
@@ -117,7 +117,7 @@ export default function AdminScoring() {
         let offset: number | null = 0;
         while (offset != null) {
           const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'recalibrate-history', bank, apply: rcApply, offset, limit: 200 } });
-          if (error || data?.error) throw new Error(String(data?.error || error?.message));
+          if (error || data?.error) throw new Error(await functionError(error, data));
           const res = data?.result?.[bank.toUpperCase()] ?? {};
           setRcLog(l => [...l, res]);
           // a dry run reports everything in its first page; apply walks the pages
@@ -143,7 +143,7 @@ export default function AdminScoring() {
     setSlConfirm(false); setSlBusy(true); setSlErr(null); setSlResult(null);
     try { await ensureBackendMode('restore-stat-levels'); } catch (e) { setSlErr((e as Error).message); setSlBusy(false); return; }
     const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'restore-stat-levels', apply: slApply } });
-    if (error || data?.error) setSlErr(String(data?.error || error?.message));
+    if (error || data?.error) setSlErr(await functionError(error, data));
     setSlResult(data ?? null);
     setSlBusy(false);
   };
@@ -164,7 +164,7 @@ export default function AdminScoring() {
         : [['2017-01-01', '2025-12-31']];
       for (const [from, to] of chunks) {
         const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode, from, to, apply: dhApply } });
-        if (error || data?.error) throw new Error(`${from}–${to}: ${String(data?.error || error?.message)}`);
+        if (error || data?.error) throw new Error(`${from}–${to}: ${await functionError(error, data)}`);
         setDhLog(l => [...l, data]);
       }
     } catch (e) {
@@ -184,7 +184,7 @@ export default function AdminScoring() {
     try {
       await ensureBackendMode('redate-fomc-minutes');
       const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'redate-fomc-minutes', apply: mnApply } });
-      if (error || data?.error) throw new Error(String(data?.error || error?.message));
+      if (error || data?.error) throw new Error(await functionError(error, data));
       setMnResult(data ?? null);
     } catch (e) {
       setMnErr((e as Error).message);
@@ -217,7 +217,7 @@ export default function AdminScoring() {
           const { data, error } = await supabase.functions.invoke('sentiment-analysis', {
             body: { mode: ehMode, bank: ehBank, year, apply: ehApply, offset, limit: ehApply ? (ehSource === 'bis' ? 25 : ehSource === 'fraser' ? 15 : 10) : 6 },
           });
-          if (error || data?.error) throw new Error(`${year}: ${String(data?.error || error?.message)}`);
+          if (error || data?.error) throw new Error(`${year}: ${await functionError(error, data)}`);
           setEhLog(l => [...l, data]);
           // a dry run reports the whole year and scores a sample; apply walks the year page by page
           offset = ehApply ? (data?.next_offset ?? null) : null;
@@ -229,7 +229,7 @@ export default function AdminScoring() {
   const runDissents = async () => {
     setDsConfirm(false); setDsBusy(true); setDsErr(null); setDsResult(null);
     const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'rebuild-dissents', apply: dsApply } });
-    if (error || data?.error) setDsErr(String(data?.error || error?.message));
+    if (error || data?.error) setDsErr(await functionError(error, data));
     setDsResult(data ?? null);
     setDsBusy(false);
   };

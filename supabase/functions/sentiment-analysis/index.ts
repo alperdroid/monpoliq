@@ -16,7 +16,7 @@ import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
 import { aiChatCompletions } from '../_shared/ai.ts';
 import { unknownModeError, KNOWN_MODES } from '../_shared/modes.ts';
 import { EUROSTAT_SERIES, eurostatUrl, eurostatPage, parseJsonStat, approxRelease } from '../_shared/eurostat-history.ts';
-import { BIS_HISTORY_FIRST_YEAR, BIS_HISTORY_SOURCE, bisArchiveUrl, unzipFirst, bisRows, bisHistoryEntries } from '../_shared/bis-history.ts';
+import { BIS_HISTORY_FIRST_YEAR, BIS_HISTORY_SOURCE, bisArchiveUrl, bisArchiveEntries } from '../_shared/bis-history.ts';
 import { edgeCallRow, EDGE_CALL_TYPE } from '../_shared/edge-calls.ts';
 import { FRASER_SOURCE, FRASER_FIRST_YEAR, fraserEntries, fraserTitle, type FraserItem } from '../_shared/fraser-history.ts';
 import FRASER_INDEX from '../_shared/fraser_index.json' with { type: 'json' };
@@ -3076,8 +3076,8 @@ interface HistEntry {
 async function bisHistoryList(bank: 'FED' | 'ECB', year: number, notes: string[], sbUrl: string, sbKey: string): Promise<HistEntry[]> {
   const r = await sf(bisArchiveUrl(year), 60000);
   if (!r || !r.ok) { notes.push(`BIS archive ${year}: ${r ? 'HTTP ' + r.status : 'unreachable'}`); return []; }
-  const rows = bisRows(new TextDecoder().decode(await unzipFirst(new Uint8Array(await r.arrayBuffer()))));
-  const { entries, skipped } = bisHistoryEntries(rows, bank, year);
+  // streamed: the year's 20MB text is never held whole (a whole read exceeded the function's memory and CPU)
+  const { entries, skipped } = await bisArchiveEntries(new Uint8Array(await r.arrayBuffer()), bank, year);
   const why: Record<string, number> = {};
   for (const k of skipped) why[k.status] = (why[k.status] ?? 0) + 1;
   for (const [k, n] of Object.entries(why)) notes.push(`${n} left out: ${k}`);

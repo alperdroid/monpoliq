@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts
-import { unzipFirst, parseCsv, bisRows, bisTitle, rolePhrase, notMemberWhenSpeaking, isRateSetterOn, bisHistoryEntries } from '../bis-history.ts';
+import { unzipFirst, parseCsv, bisRows, bisTitle, rolePhrase, notMemberWhenSpeaking, isRateSetterOn, bisHistoryEntries, CsvStream, bisArchiveEntries } from '../bis-history.ts';
 import { edgeCallRow } from '../edge-calls.ts';
 
 let pass = 0, total = 0;
@@ -44,6 +44,18 @@ check('ECB: Visco kept; Croatia before 2023, the Vice-President and the deputy l
   ecb.entries.length === 1 && ecb.entries[0].institution === 'Bank of Italy' && ecb.skipped.some(s => s.status === 'not yet in the euro area') && ecb.skipped.some(s => s.status === 'not a member when speaking'),
   JSON.stringify(ecb.skipped));
 check('FED: New York kept, Cleveland out of its voting year', fed.entries.length === 1 && /New York/.test(fed.entries[0].institution) && fed.skipped[0]?.status === 'bank not voting that year');
+
+// streamed reading (the edge function): any chunking gives the same rows, and the archive gives the same speeches
+const tricky = 'a,"b, ""c""\r\nd",e\r\n"x""",y,z\n1,2,3\r\n';
+const oneByOne: string[][] = [];
+const cs = new CsvStream(r => oneByOne.push(r));
+for (const ch of tricky) cs.push(ch);
+cs.end();
+check('CSV read a character at a time = read whole (quotes and line ends split across chunks)',
+  JSON.stringify(oneByOne) === JSON.stringify(parseCsv(tricky)) && oneByOne.length === 3 && oneByOne[0][1] === 'b, "c"\r\nd' && oneByOne[1][0] === 'x"',
+  JSON.stringify(oneByOne));
+const streamed = await bisArchiveEntries(await zipOf('speeches_2019.csv', csv), 'ECB', 2019);
+check('archive streamed from the zip = rows read whole', JSON.stringify(streamed) === JSON.stringify(ecb));
 
 // recorded edge calls: write-once rows, refused when malformed or before the first call
 const call = { version: 'edge-v1', bank: 'FED', asOf: '2026-11-30', inputs: {}, calls: { 3: { market: { probs: { hike: 0.4, hold: 0.5, cut: 0.1 }, expectedBp: 54.1 }, board: null, voters: null }, 6: {} }, recordedAt: 'x' };
