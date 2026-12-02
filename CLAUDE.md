@@ -49,15 +49,18 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   curve (6 Mo column), the ECB Data Portal for the ECB series.
 - Empirical Policy Corner (src/components/predictions/EmpiricalPolicyPanel.tsx; edge function policy-reaction; logic in
   _shared/reaction-function.ts; no AI; rebuilt Dec 2026 at the owner's request): each bank's inertial reaction function
-  (Clarida–Galí–Gertler) re-estimated from published data on every refresh (cached 12h, 'policy_reaction_v16'):
+  (Clarida–Galí–Gertler) re-estimated from published data on every refresh (cached 12h, 'policy_reaction_v17'):
   i(t+1) = c + ρ·i(t) + a·(inflation − 2) + b·slack, monthly since 1999, months at the lower bound left out, inputs as
   published by each month end (Fed: core PCE one month late, CBO natural rate minus unemployment one month late; ECB:
   HICP one month late, spliced from Eurostat after the ECB series ends in 2025; euro-area unemployment two months late
   against its own 10-year average). Shows the rule-implied ("desired") rate i* = (c + a·π + b·slack)/(1 − ρ), the gap to
-  the actual rate, next month's rule rate, contributions, long-run responses, and a walk-forward record from 2005 (one
+  the actual rate (90% ranges: Newey–West, delta method; a gap is "clear" only when the actual rate is outside the range),
+  next month's rule rate, contributions, long-run responses, and a walk-forward record from 2005 (one
   month against "no change"; six-month direction of the rule's gap against market pricing). Chosen from three versions
   fixed in advance: + financial stress (NFCI/CISS) made it unstable and worse; + market pricing helped one month ahead but
-  left no steady state. It is a benchmark, not a forecaster (Fed direction: market 88 vs rule 65 of 103 moves). It
+  left no steady state. It is a benchmark, not a forecaster (Fed direction: market 88 vs rule 65 of 103 moves). The Fed's long-run inflation response is
+  loosely pinned down (Dec 2026: 1.59 on all months, 90% range 0.2–3.0; 0.21 up to 2008; 0.94 without the 2022–23 hikes): the
+  page says so. It
   replaced fixed coefficients from an external notebook, fixed "regime probabilities" and a US corporate yield used as
   the euro credit spread. Never paste coefficients back in; rates come through _shared/market-data.ts.
 - Edge over market pricing, 3 and 6 months (Edge Signals panel 1; src/lib/edge-horizon.ts, no AI; asked for by the owner
@@ -228,4 +231,4 @@ deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts 
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
-deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (9/9)
+deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (11/11)

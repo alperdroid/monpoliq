@@ -17,6 +17,10 @@ export interface ReactionResult {
   next_month_rate: number;
   at_floor: boolean;
   rule: { smoothing: number; neutral_rate: number | null; inflation_response: number | null; slack_response: number | null; n: number; from: string; to: string };
+  /** 90% ranges (Newey–West, delta method). */
+  ranges: { desired: [number, number] | null; inflation: [number, number] | null; slack: [number, number] | null };
+  /** The policy rate lies outside the rule-implied rate's 90% range. */
+  gap_clear: boolean;
   inputs: { inflation_gap: number; slack: number; market_spread: number | null };
   contributions: { neutral: number | null; inflation: number | null; slack: number | null };
   labels: { rate: string; inflation: string; slack: string; market: string };
@@ -42,7 +46,8 @@ export async function fetchPolicyReaction(): Promise<PolicyReactionResponse> {
   });
   if (!resp.ok) throw new Error(`Policy reaction fetch failed: ${await resp.text()}`);
   const data = await resp.json();
-  // the deployment before the rebuild answered with another shape (implied_rate, regime probabilities)
-  if (data?.fed && !('desired_rate' in data.fed)) throw new Error('The deployed policy-reaction function is older than this page: redeploy the edge functions.');
+  // an older deployment answered with another shape (implied_rate, regime probabilities; or no ranges)
+  const r = data?.fed ?? data?.ecb;
+  if (r && !('desired_rate' in r && 'ranges' in r)) throw new Error('The deployed policy-reaction function is older than this page: redeploy the edge functions.');
   return data as PolicyReactionResponse;
 }

@@ -135,6 +135,46 @@ export function ols(X: number[][], y: number[]): number[] {
 
 export interface Rule { c: number; rho: number; a: number; b: number; n: number; from: string; to: string }
 
+function invert(M: number[][]): number[][] {
+  const m = M.length, A = M.map((r, i) => [...r, ...Array.from({ length: m }, (_, j) => (i === j ? 1 : 0))]);
+  for (let c = 0; c < m; c++) {
+    let p = c;
+    for (let r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    const d = A[c][c];
+    if (Math.abs(d) < 1e-12) throw new Error('singular design');
+    for (let j = 0; j < 2 * m; j++) A[c][j] /= d;
+    for (let r = 0; r < m; r++) if (r !== c) { const f = A[r][c]; for (let j = 0; j < 2 * m; j++) A[r][j] -= f * A[c][j]; }
+  }
+  return A.map(r => r.slice(m));
+}
+
+/**
+ * Newey–West covariance of the coefficients (residuals correlated over `lag` months): how loosely the data pin the
+ * rule down. Long-run responses divide by (1 − ρ), which is small, so their ranges are wide.
+ */
+export function hacCovariance(X: number[][], y: number[], w: number[], lag = 6): number[][] {
+  const k = w.length, n = X.length;
+  const e = X.map((x, i) => y[i] - x.reduce((s, v, j) => s + v * w[j], 0));
+  const XtX = Array.from({ length: k }, (_, a) => Array.from({ length: k }, (_, b) => X.reduce((s, x) => s + x[a] * x[b], 0)));
+  const S = Array.from({ length: k }, () => new Array(k).fill(0));
+  for (let L = 0; L <= lag; L++) {
+    const wt = L === 0 ? 1 : 1 - L / (lag + 1);
+    for (let t = L; t < n; t++) for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) {
+      const v = e[t] * X[t][a] * e[t - L] * X[t - L][b];
+      S[a][b] += L === 0 ? v : wt * (v + e[t] * X[t][b] * e[t - L] * X[t - L][a]);
+    }
+  }
+  const B = invert(XtX);
+  return B.map(r => B[0].map((_, j) => r.reduce((s, v, q) => s + v * S[q].reduce((ss, sv, z) => ss + sv * B[z][j], 0), 0)));
+}
+
+/** A 90% range for g(coefficients), from its gradient (delta method). */
+const range90 = (est: number, grad: number[], V: number[][]): [number, number] => {
+  const se = Math.sqrt(Math.max(0, grad.reduce((s, gi, i) => s + gi * grad.reduce((ss, gj, j) => ss + gj * V[i][j], 0), 0)));
+  return [est - 1.645 * se, est + 1.645 * se];
+};
+
 /** Observations for the fit: month t's rate and inputs, next month's rate; off the lower bound only. */
 export function fitRows(panel: PanelRow[]): { month: string; x: number[]; next: number; rate: number }[] {
   const out: { month: string; x: number[]; next: number; rate: number }[] = [];
@@ -208,6 +248,10 @@ export interface ReactionResult {
   next_month_rate: number;
   at_floor: boolean;
   rule: { smoothing: number; neutral_rate: number | null; inflation_response: number | null; slack_response: number | null; n: number; from: string; to: string };
+  /** 90% ranges (Newey–West, delta method); null without a steady state. */
+  ranges: { desired: [number, number] | null; inflation: [number, number] | null; slack: [number, number] | null };
+  /** The policy rate lies outside the desired rate's 90% range: a gap the data can tell from zero. */
+  gap_clear: boolean;
   inputs: { inflation_gap: number; slack: number; market_spread: number | null };
   contributions: { neutral: number | null; inflation: number | null; slack: number | null };
   labels: { rate: string; inflation: string; slack: string; market: string };
@@ -222,6 +266,15 @@ export function reactionFunction(bank: Bank, d: RuleData): ReactionResult {
   const rule = estimateRule(rows);
   const now = panel[panel.length - 1];
   const star = desiredRate(rule, now.inflGap, now.slack);
+  const V = hacCovariance(rows.map(r => r.x), rows.map(r => r.next), [rule.c, rule.rho, rule.a, rule.b]);
+  const g = 1 - rule.rho, steady = star != null;
+  const num = rule.c + rule.a * now.inflGap + rule.b * now.slack;
+  const rr = (v: [number, number]) => [Math.round(v[0] * 100) / 100, Math.round(v[1] * 100) / 100] as [number, number];
+  const ranges = {
+    desired: steady ? rr(range90(star!, [1 / g, num / g ** 2, now.inflGap / g, now.slack / g], V)) : null,
+    inflation: steady ? rr(range90(rule.a / g, [0, rule.a / g ** 2, 1 / g, 0], V)) : null,
+    slack: steady ? rr(range90(rule.b / g, [0, rule.b / g ** 2, 0, 1 / g], V)) : null,
+  };
   const lr = (v: number) => (rule.rho < 0.995 ? v / (1 - rule.rho) : null);
   const r2 = (v: number | null, dd = 2) => (v == null ? null : Math.round(v * 10 ** dd) / 10 ** dd);
   const s = RULE_SETTINGS[bank];
@@ -232,6 +285,7 @@ export function reactionFunction(bank: Bank, d: RuleData): ReactionResult {
     at_floor: now.floor,
     rule: { smoothing: r2(rule.rho, 3)!, neutral_rate: r2(lr(rule.c)), inflation_response: r2(lr(rule.a)), slack_response: r2(lr(rule.b)),
       n: rule.n, from: rule.from, to: rule.to },
+    ranges, gap_clear: !!ranges.desired && (now.rate < ranges.desired[0] || now.rate > ranges.desired[1]),
     inputs: { inflation_gap: r2(now.inflGap)!, slack: r2(now.slack)!, market_spread: now.market },
     contributions: { neutral: r2(lr(rule.c)), inflation: r2(lr(rule.a * now.inflGap)), slack: r2(lr(rule.b * now.slack)) },
     labels: { rate: s.rateLabel, inflation: s.inflationLabel, slack: s.slackLabel, market: s.marketLabel },

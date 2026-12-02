@@ -12,7 +12,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const CACHE_TYPE = 'policy_reaction_v16';
+const CACHE_TYPE = 'policy_reaction_v17';
 const CACHE_TTL_HOURS = 12;
 const START = '1998-01-01';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';

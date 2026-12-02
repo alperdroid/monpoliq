@@ -12,12 +12,16 @@ const pct = (x: number | null | undefined, d = 2) => (x == null ? '—' : `${x.t
 const pp = (x: number | null | undefined) => (x == null ? '—' : `${x > 0 ? '+' : ''}${x.toFixed(2)}pp`);
 const monthYear = (m: string) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-function gapRead(gap: number | null) {
+function gapRead(gap: number | null, clear: boolean) {
   if (gap == null) return { text: 'no steady state in the fit', cls: 'text-muted-foreground' };
-  if (gap >= 15) return { text: `${gap}bp below the rule: its past behaviour points to a higher rate`, cls: 'text-signal-hawkish' };
-  if (gap <= -15) return { text: `${-gap}bp above the rule: its past behaviour points to a lower rate`, cls: 'text-signal-dovish' };
-  return { text: 'in line with the rule', cls: 'text-signal-neutral' };
+  if (Math.abs(gap) < 15) return { text: 'in line with the rule', cls: 'text-signal-neutral' };
+  const side = gap > 0 ? `${gap}bp below the rule` : `${-gap}bp above the rule`;
+  if (!clear) return { text: `${side}, but inside the rule's 90% range: the data cannot tell this gap from zero`, cls: 'text-signal-neutral' };
+  return gap > 0
+    ? { text: `${side}, outside its 90% range: its past behaviour points to a higher rate`, cls: 'text-signal-hawkish' }
+    : { text: `${side}, outside its 90% range: its past behaviour points to a lower rate`, cls: 'text-signal-dovish' };
 }
+const span = (r: [number, number] | null, unit = '') => (r ? `${r[0].toFixed(2)}${unit} to ${r[1].toFixed(2)}${unit}` : '—');
 
 function Contribution({ label, value, max }: { label: string; value: number | null; max: number }) {
   const w = value == null ? 0 : Math.min(100, (Math.abs(value) / max) * 100);
@@ -34,7 +38,8 @@ function Contribution({ label, value, max }: { label: string; value: number | nu
 
 function BankCard({ r }: { r: ReactionResult }) {
   const isFed = r.bank === 'FED';
-  const read = gapRead(r.gap_bp);
+  const read = gapRead(r.gap_bp, r.gap_clear);
+  const inf = r.rule.inflation_response, infR = r.ranges.inflation;
   const c = r.contributions;
   const max = Math.max(0.5, ...[c.neutral, c.inflation, c.slack].map(v => Math.abs(v ?? 0)));
   const pace = Math.round((1 - r.rule.smoothing) * 100);
@@ -59,7 +64,7 @@ function BankCard({ r }: { r: ReactionResult }) {
         <div className="rounded-lg bg-muted/30 p-2">
           <p className="text-[10px] text-muted-foreground">Rule-implied rate</p>
           <p className="font-mono text-base font-semibold">{pct(r.desired_rate)}</p>
-          <p className="text-[9px] text-muted-foreground">where its past behaviour settles</p>
+          <p className="text-[9px] text-muted-foreground">90% range {span(r.ranges.desired, '%')}</p>
         </div>
         <div className="rounded-lg bg-muted/30 p-2">
           <p className="text-[10px] text-muted-foreground">Gap</p>
@@ -84,10 +89,10 @@ function BankCard({ r }: { r: ReactionResult }) {
       <div className="rounded-md bg-surface p-2.5 space-y-1 text-[11px]">
         <p className="font-medium">The rule, estimated on {r.rule.n} months off the lower bound ({monthYear(r.rule.from)}–{monthYear(r.rule.to)})</p>
         <p className="text-muted-foreground">
-          For each point of inflation above target the rate settles {r.rule.inflation_response == null ? '—' : r.rule.inflation_response.toFixed(2)} points higher
-          {r.rule.inflation_response != null && (r.rule.inflation_response > 1 ? ' (more than one for one: real rates rise with inflation)' : ' (less than one for one)')};
-          for each point of slack, {r.rule.slack_response == null ? '—' : r.rule.slack_response.toFixed(2)}. With inflation at 2% and no slack it settles at {pct(r.rule.neutral_rate)}.
-          Long-run responses are imprecise when the rate moves slowly; they shift as months are added.
+          For each point of inflation above target the rate settles {inf == null ? '—' : inf.toFixed(2)} points higher (90% range {span(infR)}
+          {infR && (infR[0] > 1 ? ': more than one for one, so real rates rise with inflation' : infR[1] < 1 ? ': less than one for one' : ': the data cannot say whether it is more or less than one for one')});
+          for each point of slack, {r.rule.slack_response == null ? '—' : r.rule.slack_response.toFixed(2)} (90% range {span(r.ranges.slack)}). With inflation at 2% and no slack it
+          settles at {pct(r.rule.neutral_rate)}. These long-run responses divide by how slowly the rate moves, so the data pin them down loosely; they shift as months are added.
         </p>
       </div>
 
@@ -135,6 +140,12 @@ function Methodology() {
             Each month the rate is regressed on the previous month&rsquo;s rate, inflation minus 2% and slack, on every month since 1999 that was not at
             the lower bound (where the rate cannot follow the rule down). The rule-implied rate is where that relation settles for today&rsquo;s inputs.
             Re-estimated from published data on each refresh (FRED, the ECB Data Portal, Eurostat); nothing is a fixed coefficient, and no AI is used.
+            Ranges are 90% intervals from Newey–West standard errors (delta method).
+          </p>
+          <p>
+            How loosely: checked in December 2026, the Fed&rsquo;s response to inflation was 1.59 on all months, 0.21 up to 2008, 0.94 without the
+            2022–23 hikes and 2.00 since 2015. Core inflation barely moved for most of the sample, so one episode carries much of the estimate.
+            Read the rule-implied rate with its range, not as a point.
           </p>
           <p>
             Chosen in December 2026 from three versions fixed in advance and judged walk-forward from 2005: this macro rule; plus financial stress

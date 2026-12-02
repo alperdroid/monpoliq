@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts
-import { buildPanel, fitRows, estimateRule, desiredRate, walkForward, monthlyLast, monthRange, reactionFunction, type Obs } from '../reaction-function.ts';
+import { buildPanel, fitRows, estimateRule, desiredRate, walkForward, monthlyLast, monthRange, reactionFunction, hacCovariance, type Obs } from '../reaction-function.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -44,5 +44,22 @@ const res = reactionFunction('ECB', data);
 check('the reading: actual, desired, gap and long-run responses', res.as_of === '2020-12' && near(res.rule.inflation_response, 1.5, 0.01) && near(res.rule.slack_response, 1, 0.01)
   && Math.abs((res.gap_bp ?? 99) - Math.round(((res.desired_rate ?? 0) - res.actual_rate) * 100)) <= 1 && Math.abs((res.contributions.neutral ?? 0) + (res.contributions.inflation ?? 0) + (res.contributions.slack ?? 0) - (res.desired_rate ?? 0)) < 0.02,
   JSON.stringify({ as_of: res.as_of, rule: res.rule, desired: res.desired_rate, gap: res.gap_bp, contrib: res.contributions }));
+
+// uncertainty: Newey–West with no lags on a constant is the plain variance of the mean, Σe²/n²
+const ys = [1, 3, 2, 5, 4, 0, 6], mean = ys.reduce((a, b) => a + b) / ys.length;
+const V0 = hacCovariance(ys.map(() => [1]), ys, [mean], 0);
+check('Newey–West without lags on a constant: the variance of the mean', near(V0[0][0], ys.reduce((s, v) => s + (v - mean) ** 2, 0) / ys.length ** 2, 1e-12));
+
+// with noise the ranges hold the estimates, and a gap is called clear only when the policy rate is outside the range
+let seed = 7; const noise = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647 - 0.5) * 0.2; };
+const noisy = [2];
+for (let t = 0; t + 1 < months.length; t++) noisy.push(0.2 + 0.9 * noisy[t] + 0.15 * ((pi[t - 1] ?? 2) - 2) + 0.1 * (5 - (u[t - 2] ?? 5)) + noise());
+const nr = reactionFunction('ECB', { ...data, rate: obs(noisy) });
+const inside = (r: [number, number] | null, v: number | null) => !!r && v != null && r[0] <= v + 0.01 && v - 0.01 <= r[1];
+check('90% ranges hold the estimates, and a gap is clear only outside the range',
+  inside(nr.ranges.desired, nr.desired_rate) && inside(nr.ranges.inflation, nr.rule.inflation_response) && inside(nr.ranges.slack, nr.rule.slack_response)
+  && nr.ranges.desired![1] > nr.ranges.desired![0]
+  && nr.gap_clear === (nr.actual_rate < nr.ranges.desired![0] || nr.actual_rate > nr.ranges.desired![1]),
+  JSON.stringify({ desired: nr.desired_rate, actual: nr.actual_rate, ranges: nr.ranges, clear: nr.gap_clear }));
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);
