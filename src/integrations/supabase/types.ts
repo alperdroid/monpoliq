@@ -37,6 +37,7 @@ export type Database = {
           url: string | null
           word_count: number | null
         }
+        ComputedFields: never
         Insert: {
           bank?: string | null
           created_at?: string | null
@@ -92,6 +93,7 @@ export type Database = {
           triggered_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           current_value?: number
           id?: string
@@ -133,6 +135,7 @@ export type Database = {
           threshold: number
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           bank?: string | null
           created_at?: string
@@ -170,15 +173,16 @@ export type Database = {
           created_at: string
           data_hash: string
           id: string
-          result: Json
+          result: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           analysis_type: string
           bank: string
           created_at?: string
           data_hash: string
           id?: string
-          result: Json
+          result: NonNullable<Json>
         }
         Update: {
           analysis_type?: string
@@ -186,7 +190,7 @@ export type Database = {
           created_at?: string
           data_hash?: string
           id?: string
-          result?: Json
+          result?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -213,6 +217,7 @@ export type Database = {
           url: string | null
           word_count: number | null
         }
+        ComputedFields: never
         Insert: {
           bank?: string | null
           created_at?: string | null
@@ -274,6 +279,7 @@ export type Database = {
           term_start: string | null
           voting_years: number[] | null
         }
+        ComputedFields: never
         Insert: {
           bank: string
           created_at?: string | null
@@ -316,6 +322,7 @@ export type Database = {
           notes: string | null
           preferred_action: string | null
         }
+        ComputedFields: never
         Insert: {
           bank?: string
           committee_action?: string | null
@@ -345,19 +352,20 @@ export type Database = {
           created_at: string
           data_hash: string
           id: string
-          predictions: Json
+          predictions: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           data_hash: string
           id?: string
-          predictions: Json
+          predictions: NonNullable<Json>
         }
         Update: {
           created_at?: string
           data_hash?: string
           id?: string
-          predictions?: Json
+          predictions?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -384,6 +392,7 @@ export type Database = {
           url: string | null
           word_count: number | null
         }
+        ComputedFields: never
         Insert: {
           bank: string
           created_at?: string
@@ -445,6 +454,7 @@ export type Database = {
           score_2_dist: Json | null
           score_2_label: string | null
         }
+        ComputedFields: never
         Insert: {
           bank: string
           created_at?: string
@@ -492,6 +502,7 @@ export type Database = {
           title: string | null
           url: string | null
         }
+        ComputedFields: never
         Insert: {
           ai_score?: never
           bank?: string | null
