@@ -44,38 +44,47 @@ async function entryText(e: { data: Uint8Array; method: number } | undefined): P
 
 const unescapeXml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 
-/** One sheet of an .xlsx workbook, by its name: rows of { column letter: text }. */
-export async function xlsxSheet(file: Uint8Array, sheetName: string): Promise<Record<string, string>[]> {
+/** An .xlsx workbook: its sheet names, and each sheet's rows of { column letter: text } (shared strings read once). */
+export async function xlsxWorkbook(file: Uint8Array): Promise<{ names: string[]; sheet: (name: string) => Promise<Record<string, string>[]> }> {
   const z = zipEntries(file);
   const wb = await entryText(z.get('xl/workbook.xml'));
-  const sheet = [...wb.matchAll(/<sheet\b[^>]*>/g)].map(m => m[0])
-    .find(t => unescapeXml(t.match(/name="([^"]*)"/)?.[1] ?? '') === sheetName);
-  if (!sheet) throw new Error(`sheet "${sheetName}" not found`);
-  const rid = sheet.match(/r:id="([^"]*)"/)?.[1];
   const rels = await entryText(z.get('xl/_rels/workbook.xml.rels'));
-  const rel = [...rels.matchAll(/<Relationship\b[^>]*>/g)].map(m => m[0]).find(t => t.includes(`Id="${rid}"`));
-  let target = rel?.match(/Target="([^"]*)"/)?.[1];
-  if (!target) throw new Error(`sheet "${sheetName}" has no file`);
-  target = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
+  const sheets = [...wb.matchAll(/<sheet\b[^>]*>/g)].map(m => m[0]).map(t => ({
+    name: unescapeXml(t.match(/name="([^"]*)"/)?.[1] ?? ''), rid: t.match(/r:id="([^"]*)"/)?.[1] ?? '',
+  }));
   const shared = [...(await entryText(z.get('xl/sharedStrings.xml'))).matchAll(/<si>([\s\S]*?)<\/si>/g)]
     .map(m => unescapeXml([...m[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join('')));
-  const xml = await entryText(z.get(target));
-  const rows: Record<string, string>[] = [];
-  for (const r of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-    const row: Record<string, string> = {};
-    for (const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const col = c[1].match(/r="([A-Z]+)\d+"/)?.[1];
-      if (!col) continue;
-      const type = c[1].match(/t="([^"]*)"/)?.[1];
-      const inner = c[2] ?? '';
-      let v = inner.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? '';
-      if (type === 's' && v) v = shared[+v] ?? '';
-      else if (type === 'inlineStr') v = [...inner.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join('');
-      row[col] = unescapeXml(v).trim();
+  const sheet = async (name: string) => {
+    const sh = sheets.find(x => x.name === name);
+    if (!sh) throw new Error(`sheet "${name}" not found`);
+    const rel = [...rels.matchAll(/<Relationship\b[^>]*>/g)].map(m => m[0]).find(t => t.includes(`Id="${sh.rid}"`));
+    let target = rel?.match(/Target="([^"]*)"/)?.[1];
+    if (!target) throw new Error(`sheet "${name}" has no file`);
+    target = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
+    const xml = await entryText(z.get(target));
+    const rows: Record<string, string>[] = [];
+    for (const r of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+      const row: Record<string, string> = {};
+      for (const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const col = c[1].match(/r="([A-Z]+)\d+"/)?.[1];
+        if (!col) continue;
+        const type = c[1].match(/t="([^"]*)"/)?.[1];
+        const inner = c[2] ?? '';
+        let v = inner.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? '';
+        if (type === 's' && v) v = shared[+v] ?? '';
+        else if (type === 'inlineStr') v = [...inner.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(t => t[1]).join('');
+        row[col] = unescapeXml(v).trim();
+      }
+      rows.push(row);
     }
-    rows.push(row);
-  }
-  return rows;
+    return rows;
+  };
+  return { names: sheets.map(x => x.name), sheet };
+}
+
+/** One sheet of an .xlsx workbook, by its name: rows of { column letter: text }. */
+export async function xlsxSheet(file: Uint8Array, sheetName: string): Promise<Record<string, string>[]> {
+  return (await xlsxWorkbook(file)).sheet(sheetName);
 }
 
 export interface HlwPoint {
@@ -125,6 +134,37 @@ export function parseHlw(rows: Record<string, string>[], economy: string): HlwPo
     if (r[dateCol] && Number.isFinite(d) && d > 0 && r[rc] && r[gc] && Number.isFinite(rs) && Number.isFinite(g)) out.push({ start: excelMonth(d), rstar: rs, gap: g });
   }
   return out.sort((a, b) => a.start.localeCompare(b.start));
+}
+
+export const HLW_REALTIME_URL = 'https://www.newyorkfed.org/medialibrary/media/research/economists/williams/data/Holston_Laubach_Williams_real_time_estimates.xlsx';
+
+/** One real-time vintage: the estimates as published with data up to `quarter` (one sheet per vintage, "2015Q4"…). */
+export interface HlwVintage { quarter: string; US: HlwPoint[]; EA: HlwPoint[] }
+
+/** Every vintage in the real-time file (sheets named by their last quarter); a sheet that cannot be read is skipped. */
+export async function parseHlwVintages(file: Uint8Array): Promise<HlwVintage[]> {
+  const wb = await xlsxWorkbook(file);
+  const out: HlwVintage[] = [];
+  for (const name of wb.names.filter(n => /^\d{4}Q[1-4]$/.test(n))) {
+    try {
+      const rows = await wb.sheet(name);
+      out.push({ quarter: name, US: parseHlw(rows, 'US'), EA: parseHlw(rows, 'Euro Area') });
+    } catch (e) { console.log(`HLW vintage ${name} skipped:`, e instanceof Error ? e.message : e); }
+  }
+  return out.sort((a, b) => qIndex(a.quarter) - qIndex(b.quarter));
+}
+
+const qIndex = (q: string) => { const [y, n] = q.split('Q').map(Number); return y * 4 + n - 1; };
+const monthQIndex = (m: string) => { const [y, mo] = m.split('-').map(Number); return y * 4 + Math.floor((mo - 1) / 3); };
+
+/**
+ * The vintage known in a month: published about two quarters after its last data point (2026Q2 from October 2026),
+ * and at most four quarters old (the estimates were suspended from mid-2020 to 2023; a stale vintage is not used).
+ */
+export function vintageKnownIn(vintages: HlwVintage[], month: string): HlwVintage | null {
+  let hit: HlwVintage | null = null;
+  for (const v of vintages) if (qIndex(v.quarter) + 2 <= monthQIndex(month)) hit = v;
+  return hit && monthQIndex(month) - qIndex(hit.quarter) <= 4 ? hit : null;
 }
 
 /** Both economies' estimates from the published file. */

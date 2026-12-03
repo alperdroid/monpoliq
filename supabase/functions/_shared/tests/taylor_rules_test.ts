@@ -1,6 +1,6 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts
-import { xlsxSheet, parseHlw, zipEntries, HLW_SHEET, type HlwPoint } from '../hlw.ts';
-import { buildTaylorPanel, hlwKnownIn, monthlyMean, ruleRecord, RULES, taylorRules, FLOOR, type TaylorRow } from '../taylor-rules.ts';
+import { xlsxSheet, parseHlw, zipEntries, parseHlwVintages, vintageKnownIn, HLW_SHEET, type HlwPoint, type HlwVintage } from '../hlw.ts';
+import { buildTaylorPanel, hlwKnownIn, monthlyMean, ruleRecord, realtimeInputs, RULES, taylorRules, FLOOR, type TaylorRow } from '../taylor-rules.ts';
 import { monthRange, type Obs } from '../reaction-function.ts';
 
 let pass = 0, total = 0;
@@ -95,5 +95,46 @@ const t = res.rules.find(r => r.id === 'taylor')!;
 check('reading: latest month, inputs, prescription and gap', res.as_of === '2010-12' && near(res.inputs.rstar, 1) && near(t.prescription, 3, 1e-6)
   && t.gap_bp === Math.round((3 - rate[rate.length - 1]) * 100) && res.series[0].month === '2000-02',
   JSON.stringify({ as_of: res.as_of, inputs: res.inputs, t: t.prescription, gap: t.gap_bp, actual: res.actual_rate }));
+
+// ── real-time vintages: one sheet per quarter, read once; the vintage known in a month ──
+const vfile = await zip({
+  'xl/workbook.xml': `<workbook><sheets><sheet name="2016Q1" sheetId="1" r:id="rId1"/><sheet name="2015Q4" sheetId="2" r:id="rId2"/><sheet name="info" sheetId="3" r:id="rId3"/></sheets></workbook>`,
+  'xl/_rels/workbook.xml.rels': `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Target="worksheets/sheet3.xml"/></Relationships>`,
+  'xl/sharedStrings.xml': `<sst>${strings.map(t => `<si><t>${t}</t></si>`).join('')}</sst>`,
+  'xl/worksheets/sheet1.xml': sheet,
+  'xl/worksheets/sheet2.xml': sheet.replace('46113', '45930'),
+  'xl/worksheets/sheet3.xml': `<worksheet><sheetData><row r="1">${s('A', 1, 'info')}</row></sheetData></worksheet>`,
+});
+const vint = await parseHlwVintages(vfile);
+check('vintages: every quarter sheet read, in order; other sheets skipped', vint.map(v => v.quarter).join() === '2015Q4,2016Q1' && vint[1].US.length === 2 && vint[0].EA.length === 1);
+const vs: HlwVintage[] = ['2019Q4', '2020Q1', '2020Q2', '2022Q4'].map(q => ({ quarter: q, US: [], EA: [] }));
+check('vintage known in a month: two quarters after its last data point; none when over a year old',
+  vintageKnownIn(vs, '2020-06')?.quarter === '2019Q4' && vintageKnownIn(vs, '2020-07')?.quarter === '2020Q1' && vintageKnownIn(vs, '2021-06')?.quarter === '2020Q2'
+  && vintageKnownIn(vs, '2021-07') === null && vintageKnownIn(vs, '2023-04')?.quarter === '2022Q4' && vintageKnownIn(vs, '2019-12') === null);
+
+// the rules as published: each month takes its vintage's latest quarter; hindsight and real time on the same months
+const rtMonths = monthRange('2013-01', '2020-12');
+const rtRate = rtMonths.map((_, i) => 3 + 2 * Math.sin(i / 10));
+const rtObs = (xs: number[], daily = false): Obs[] => xs.map((v, i) => ({ date: daily ? `${rtMonths[i]}-15` : rtMonths[i], value: v }));
+const qs = rtMonths.filter(m => ['01', '04', '07', '10'].includes(m.slice(5)));
+const today: HlwPoint[] = qs.map(m => ({ start: m, rstar: 1, gap: 0 }));
+// each vintage saw r* at 2 and a gap of +1 for every quarter
+const qName = (m: string) => `${m.slice(0, 4)}Q${Math.ceil(+m.slice(5) / 3)}`;
+const vintages: HlwVintage[] = qs.map((m, i) => ({ quarter: qName(m), US: qs.slice(0, i + 1).map(q => ({ start: q, rstar: 2, gap: 1 })), EA: [] }));
+const rtData = { rate: rtObs(rtRate, true), inflation: rtObs(rtMonths.map((_, i) => 100 * 1.02 ** (i / 12))), hlw: today, market: rtObs(rtRate.map(r => r + 0.1)), vintages };
+const rtIn = realtimeInputs(buildTaylorPanel('FED', rtData), vintages, 'US');
+const jul16 = rtIn.get('2016-07');
+check('real-time inputs from 2016: July 2016 reads the 2016Q1 release, its latest quarter', [...rtIn.keys()].sort()[0] === '2016-01'
+  && jul16?.vintage === '2016Q1' && near(jul16.rstar, 2) && near(jul16.gap, 1) && near(jul16.gapYearBefore, 1), JSON.stringify(jul16));
+const rtRes = taylorRules('FED', rtData);
+const j = rtRes.series.find(x => x.month === '2016-07')!, t15 = rtRes.series.find(x => x.month === '2015-07')!;
+// inflation 2%: today's estimates (r* 1, gap 0) give 3; as published (r* 2, gap 1) 2 + 2 + 0.5 = 4.5
+check('series: today’s estimates and as published, the latter only from 2016', near(j.taylor as number, 3, 1e-6) && near(j.taylor_rt as number, 4.5, 1e-6)
+  && t15.taylor_rt === undefined && rtRes.realtime?.from === '2016-01', JSON.stringify({ j, realtime: rtRes.realtime }));
+const tr = rtRes.rules.find(x => x.id === 'taylor')!.realtime!;
+check('real-time record: hindsight and as published on the same months', tr.today.fit.n === tr.published.fit.n && tr.published.fit.n > 30
+  && near(tr.published.fit.mean_gap - tr.today.fit.mean_gap, 1.5, 0.011) && tr.today.fit.from === tr.published.fit.from, JSON.stringify(tr));
+const noRt = taylorRules('FED', { ...rtData, vintages: [] });
+check('without the vintages the real-time view is left out', noRt.realtime === null && noRt.rules.every(x => x.realtime === null));
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

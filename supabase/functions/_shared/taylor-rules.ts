@@ -11,12 +11,12 @@
 // π: Fed core PCE, ECB HICP, year on year, one month late (as published by the month end). r* and the output gap:
 // Holston–Laubach–Williams (New York Fed), one quarter late, the latest estimate carried forward. The rate is the
 // overnight rate the rules prescribe (Fed: effective funds rate; ECB: EONIA, €STR from October 2019), monthly average.
-// These are today's estimates of r* and the gap, not those known at the time (Orphanides 2001): the history shows
-// how the rules read now, not what they said then.
+// The history is shown two ways: with today's estimates of r* and the gap, and from 2016 with the estimates as the
+// NY Fed published them at the time (its real-time vintages; Orphanides 2001 on why the two differ).
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { monthRange, type Bank, type Obs } from './reaction-function.ts';
-import { hlwKnownIn, type HlwPoint } from './hlw.ts';
+import { hlwKnownIn, vintageKnownIn, type HlwPoint, type HlwVintage } from './hlw.ts';
 
 export { hlwKnownIn };
 
@@ -24,18 +24,22 @@ export const TARGET = 2;
 export const TAYLOR_FROM = '2000-01';
 /** Overnight rate below this is the lower bound (both banks). */
 export const FLOOR = 0.3;
+/** First month read with the estimates as published at the time (the NY Fed's real-time vintages start in 2015Q4). */
+export const REALTIME_FROM = '2016-01';
 
 export interface TaylorData {
   rate: Obs[];       // overnight rate, daily or monthly; averaged by month
   inflation: Obs[];  // Fed: core PCE price index (level); ECB: HICP, % year on year
   hlw: HlwPoint[];
   market: Obs[];     // 2-year rate: the direction record's comparison
+  /** The NY Fed's real-time vintages (optional): the rules as they read with the estimates published at the time. */
+  vintages?: HlwVintage[];
 }
 
-export const TAYLOR_SETTINGS: Record<Bank, { inflationIsIndex: boolean; rateLabel: string; inflationLabel: string; marketLabel: string; economy: string }> = {
-  FED: { inflationIsIndex: true, rateLabel: 'Effective fed funds rate, monthly average', inflationLabel: 'Core PCE inflation, year on year',
+export const TAYLOR_SETTINGS: Record<Bank, { inflationIsIndex: boolean; hlwKey: 'US' | 'EA'; rateLabel: string; inflationLabel: string; marketLabel: string; economy: string }> = {
+  FED: { inflationIsIndex: true, hlwKey: 'US', rateLabel: 'Effective fed funds rate, monthly average', inflationLabel: 'Core PCE inflation, year on year',
     marketLabel: '2-year Treasury', economy: 'US' },
-  ECB: { inflationIsIndex: false, rateLabel: 'Overnight rate (EONIA; €STR from Oct 2019), monthly average', inflationLabel: 'HICP inflation, year on year',
+  ECB: { inflationIsIndex: false, hlwKey: 'EA', rateLabel: 'Overnight rate (EONIA; €STR from Oct 2019), monthly average', inflationLabel: 'HICP inflation, year on year',
     marketLabel: '2-year AAA euro government', economy: 'euro area' },
 };
 
@@ -134,10 +138,14 @@ export function ruleRecord(rows: TaylorRow[], f: (r: TaylorRow) => number | null
   };
 }
 
+export interface RuleRecord { fit: RuleFit; direction: RuleDirection }
+
 export interface TaylorRuleReading {
   id: RuleId; name: string; formula: string; source: string;
   prescription: number | null; gap_bp: number | null;
   fit: RuleFit; direction: RuleDirection;
+  /** From REALTIME_FROM, on the months with a vintage: as published then, and with today's estimates on the same months. */
+  realtime: { published: RuleRecord; today: RuleRecord } | null;
 }
 
 export interface TaylorResult {
@@ -149,32 +157,60 @@ export interface TaylorResult {
   rules: TaylorRuleReading[];
   /** Highest minus lowest prescription of the three rules with today's r* (bp). */
   spread_bp: number | null;
-  series: ({ month: string; actual: number } & Partial<Record<RuleId, number | null>>)[];
+  /** Each month's prescriptions with today's estimates (by rule id) and as published then (`<id>_rt`, from 2016). */
+  series: ({ month: string; actual: number } & Record<string, number | string | null>)[];
+  /** The span read with real-time vintages; null when the vintages could not be loaded. */
+  realtime: { from: string; to: string; months: number; vintages: number } | null;
   labels: { rate: string; inflation: string; market: string; economy: string };
 }
 
 const prevMonth = (m: string) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
+const yearBefore = (m: string) => `${+m.slice(0, 4) - 1}${m.slice(4)}`;
+
+/** Each month's r* and output gap as published at the time (the vintage known that month), from REALTIME_FROM. */
+export function realtimeInputs(rows: TaylorRow[], vintages: HlwVintage[], key: 'US' | 'EA'): Map<string, { rstar: number; gap: number; gapYearBefore: number | null; vintage: string }> {
+  const out = new Map<string, { rstar: number; gap: number; gapYearBefore: number | null; vintage: string }>();
+  for (const r of rows) {
+    if (r.month < REALTIME_FROM) continue;
+    const v = vintageKnownIn(vintages, r.month);
+    const h = v ? hlwKnownIn(v[key], r.month) : null;
+    if (!v || !h) continue;
+    // the change in the gap as the same vintage saw it (first-difference rule)
+    out.set(r.month, { rstar: h.rstar, gap: h.gap, gapYearBefore: hlwKnownIn(v[key], yearBefore(r.month))?.gap ?? null, vintage: v.quarter });
+  }
+  return out;
+}
 
 export function taylorRules(bank: Bank, d: TaylorData): TaylorResult {
   const rows = buildTaylorPanel(bank, d);
   if (rows.length < 24) throw new Error(`${bank}: only ${rows.length} months with all inputs`);
   const now = rows[rows.length - 1];
+  const s = TAYLOR_SETTINGS[bank];
+  const rt = d.vintages?.length ? realtimeInputs(rows, d.vintages, s.hlwKey) : new Map();
+  const asPublished = (r: TaylorRow): TaylorRow | null => { const x = rt.get(r.month); return x ? { ...r, rstar: x.rstar, gap: x.gap, gapYearBefore: x.gapYearBefore } : null; };
   const readings: TaylorRuleReading[] = RULES.map(rule => {
     const v = rule.f(now);
+    const published = (r: TaylorRow) => { const x = asPublished(r); return x ? rule.f(x) : null; };
     return { id: rule.id, name: rule.name, formula: rule.formula, source: rule.source,
-      prescription: v == null ? null : round(v), gap_bp: v == null ? null : Math.round((v - now.rate) * 100), ...ruleRecord(rows, rule.f) };
+      prescription: v == null ? null : round(v), gap_bp: v == null ? null : Math.round((v - now.rate) * 100), ...ruleRecord(rows, rule.f),
+      realtime: rt.size ? { published: ruleRecord(rows, published, REALTIME_FROM), today: ruleRecord(rows, r => (rt.has(r.month) ? rule.f(r) : null), REALTIME_FROM) } : null };
   });
   const main = readings.filter(r => r.id !== 'taylor_fixed' && r.prescription != null).map(r => r.prescription!);
-  const s = TAYLOR_SETTINGS[bank];
+  const rtMonths = [...rt.keys()].sort();
   return {
     bank, as_of: now.month, actual_rate: round(now.rate), at_floor: now.rate < FLOOR,
     inputs: { inflation: round(now.infl), inflation_month: prevMonth(now.month), rstar: round(now.rstar), output_gap: round(now.gap), hlw_quarter: now.hlwQuarter },
     rules: readings,
     spread_bp: main.length ? Math.round((Math.max(...main) - Math.min(...main)) * 100) : null,
-    series: rows.filter(r => r.month >= TAYLOR_FROM).map(r => ({
-      month: r.month, actual: round(r.rate),
-      ...Object.fromEntries(RULES.map(rule => { const v = rule.f(r); return [rule.id, v == null ? null : round(v)]; })),
-    })),
+    series: rows.filter(r => r.month >= TAYLOR_FROM).map(r => {
+      const x = asPublished(r);
+      return {
+        month: r.month, actual: round(r.rate),
+        ...Object.fromEntries(RULES.map(rule => { const v = rule.f(r); return [rule.id, v == null ? null : round(v)]; })),
+        ...(x ? Object.fromEntries(RULES.map(rule => { const v = rule.f(x); return [`${rule.id}_rt`, v == null ? null : round(v)]; })) : {}),
+      };
+    }),
+    realtime: rtMonths.length ? { from: rtMonths[0], to: rtMonths[rtMonths.length - 1], months: rtMonths.length, vintages: new Set([...rt.values()].map(x => x.vintage)).size } : null,
     labels: { rate: s.rateLabel, inflation: s.inflationLabel, market: s.marketLabel, economy: s.economy },
   };
 }

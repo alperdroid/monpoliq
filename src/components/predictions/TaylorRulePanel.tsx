@@ -43,7 +43,11 @@ function BankView({ r }: { r: TaylorResult }) {
   const [shown, setShown] = useState<Record<RuleId, boolean>>(Object.fromEntries(LINES.map(l => [l.id, l.on])) as Record<RuleId, boolean>);
   const record = r.rules.filter(x => x.prescription != null || x.fit.n);
   const marketBetter = r.rules.filter(x => x.id !== 'taylor_fixed').every(x => x.direction.market_right > x.direction.right);
-  const ticks = useMemo(() => r.series.filter(s => s.month.endsWith('-01') && +s.month.slice(0, 4) % 2 === 0).map(s => s.month), [r.series]);
+  const [published, setPublished] = useState(false);
+  // as published: the real-time view starts in 2016, so the chart starts a year before
+  const shownSeries = useMemo(() => (published ? r.series.filter(s => s.month >= '2015-01') : r.series), [published, r.series]);
+  const ticks = useMemo(() => shownSeries.filter(s => s.month.endsWith('-01') && (published || +s.month.slice(0, 4) % 2 === 0)).map(s => s.month), [shownSeries, published]);
+  const key = (id: RuleId) => (published ? `${id}_rt` : id);
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
@@ -97,6 +101,19 @@ function BankView({ r }: { r: TaylorResult }) {
       <Reading r={r} />
 
       <div className="space-y-2">
+        {r.realtime && (
+          <div className="flex items-center gap-2 text-[10px]">
+            <span className="text-muted-foreground">r* and output gap:</span>
+            <div className="flex rounded-md border border-border overflow-hidden">
+              {[false, true].map(p => (
+                <button key={String(p)} onClick={() => setPublished(p)} aria-pressed={published === p}
+                  className={cn('px-2 py-0.5', published === p ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/40')}>
+                  {p ? 'as published then' : 'today’s estimates'}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
           <span className="flex items-center gap-1.5"><span className="w-4 h-0.5 bg-primary rounded" /><span className="text-muted-foreground">{r.bank === 'FED' ? 'Fed funds' : 'Overnight rate'}</span></span>
           {LINES.map(l => (
@@ -108,7 +125,7 @@ function BankView({ r }: { r: TaylorResult }) {
           ))}
         </div>
         <ResponsiveContainer width="100%" height={240}>
-          <LineChart data={r.series} margin={{ top: 4, right: 8, bottom: 0, left: -18 }}>
+          <LineChart data={shownSeries} margin={{ top: 4, right: 8, bottom: 0, left: -18 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.5} />
             <XAxis dataKey="month" ticks={ticks} tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v: string) => v.slice(0, 4)} />
             <YAxis tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v: number) => `${v}%`} />
@@ -116,18 +133,22 @@ function BankView({ r }: { r: TaylorResult }) {
             <Tooltip
               contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '6px', fontSize: '10px' }}
               labelFormatter={(m: string) => monthYear(m)}
-              formatter={(value: number, name: string) => [`${value.toFixed(2)}%`, name === 'actual' ? (r.bank === 'FED' ? 'Fed funds' : 'Overnight rate') : LINES.find(l => l.id === name)?.label ?? name]}
+              formatter={(value: number, name: string) => [`${value.toFixed(2)}%`, name === 'actual' ? (r.bank === 'FED' ? 'Fed funds' : 'Overnight rate') : LINES.find(l => key(l.id) === name)?.label ?? name]}
             />
             <Line type="monotone" dataKey="actual" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} isAnimationActive={false} />
             {LINES.filter(l => shown[l.id]).map(l => (
-              <Line key={l.id} type="monotone" dataKey={l.id} stroke={l.color} strokeWidth={1.5} strokeDasharray={l.dash} dot={false} connectNulls isAnimationActive={false} />
+              <Line key={l.id} type="monotone" dataKey={key(l.id)} stroke={l.color} strokeWidth={1.5} strokeDasharray={l.dash} dot={false} connectNulls={!published} isAnimationActive={false} />
             ))}
           </LineChart>
         </ResponsiveContainer>
         <p className="text-[10px] text-muted-foreground">
-          Monthly since 2000, each month with what was published by its end, but with today&rsquo;s estimates of r* and the output gap for
-          past quarters. In 2021–23 the level rules called for rates far above anything set, and from 2009 to 2015 (ECB to 2022) for rates
-          below zero.
+          {published && r.realtime
+            ? <>From {monthYear(r.realtime.from)}, r* and the output gap as the New York Fed published them at the time ({r.realtime.vintages} quarterly
+              releases, each used from about two quarters after its last data point). None from mid-2021 to March 2023, when it suspended its
+              estimates; its 2020 estimates put the output gap, and the rules, far below zero.</>
+            : <>Monthly since 2000, each month with what was published by its end, but with today&rsquo;s estimates of r* and the output gap for
+              past quarters. In 2021–23 the level rules called for rates far above anything set, and from 2009 to 2015 (ECB to 2022) for rates
+              below zero.</>}
         </p>
       </div>
 
@@ -172,6 +193,57 @@ function BankView({ r }: { r: TaylorResult }) {
             : 'At least one rule called the direction as well as market pricing; still a yardstick rather than a forecast.'}
         </p>
       </div>
+      {r.realtime && <RealtimeRecord r={r} />}
+    </div>
+  );
+}
+
+/** Hindsight against real time: the same months from 2016, with today's estimates and with those published then. */
+function RealtimeRecord({ r }: { r: TaylorResult }) {
+  const rows = r.rules.filter(x => x.realtime && x.realtime.published.fit.n);
+  if (!rows.length) return null;
+  const moves = rows[0].realtime!.published.direction.moves, market = rows[0].realtime!.published.direction.market_right;
+  const from = rows[0].realtime!.published.fit.from;
+  const best = Math.max(...rows.filter(x => x.id !== 'taylor_fixed').map(x => x.realtime!.published.direction.right));
+  return (
+    <div className="border-t border-border pt-2 space-y-1.5">
+      <p className="text-[11px] font-medium">
+        As it looked at the time <span className="font-normal text-muted-foreground">(months off the lower bound from {from ? monthYear(from) : '2016'} with a New York Fed release)</span>
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[11px]">
+          <thead>
+            <tr className="text-[10px] text-muted-foreground border-b border-border">
+              <th className="text-left font-medium py-1 pr-2">Rule</th>
+              <th className="text-right font-medium py-1 pr-2">Average distance<span className="block font-normal">today&rsquo;s → as published</span></th>
+              <th className="text-right font-medium py-1">6-month direction<span className="block font-normal">today&rsquo;s → as published</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(x => {
+              const t = x.realtime!.today, p = x.realtime!.published;
+              const sgn = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}`;
+              return (
+                <tr key={x.id} className={cn('border-b border-border/50', x.id === 'taylor_fixed' && 'text-muted-foreground')}>
+                  <td className="py-1 pr-2">{x.name}</td>
+                  <td className="py-1 pr-2 text-right font-mono whitespace-nowrap">{sgn(t.fit.mean_gap)} → {sgn(p.fit.mean_gap)}pp</td>
+                  <td className="py-1 text-right font-mono whitespace-nowrap">{t.direction.right} → {p.direction.right} of {p.direction.moves}</td>
+                </tr>
+              );
+            })}
+            <tr className="text-muted-foreground">
+              <td className="py-1 pr-2">Market pricing</td>
+              <td className="py-1 pr-2 text-right">—</td>
+              <td className="py-1 text-right font-mono whitespace-nowrap">{market} of {moves}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[10px] text-muted-foreground">
+        The same months both ways: the difference is hindsight in the estimates of r* and the output gap (Orphanides 2001).
+        {moves < 40 && ` Only ${moves} moves: too few to rank the rules against the market.`}
+        {best >= market ? ' On these months at least one rule, as published, called the direction as well as market pricing.' : ' Market pricing still called the direction better.'}
+      </p>
     </div>
   );
 }
@@ -208,8 +280,9 @@ function Methodology() {
           </p>
           <p>
             Cautions. r* is estimated with wide uncertainty and moves the level rules one for one: the row with Taylor&rsquo;s original 2% shows
-            how much. The history uses today&rsquo;s estimates of r* and the gap, not those known at the time. Below zero the rules cannot be
-            followed. Nothing is fitted to the bank&rsquo;s decisions here; the Empirical Policy Corner above estimates its own rule instead.
+            how much. The history uses today&rsquo;s estimates of r* and the gap unless &ldquo;as published then&rdquo; is chosen, which from 2016
+            uses the New York Fed&rsquo;s real-time releases (one per quarter, each taken from about two quarters after its last data point,
+            none when the latest is more than a year old). Below zero the rules cannot be followed. Nothing is fitted to the bank&rsquo;s decisions here; the Empirical Policy Corner above estimates its own rule instead.
           </p>
           <p>
             Rebuilt December 2026. The earlier version fixed r* at 2% and the natural unemployment rate at 4.4% (Fed) and 6.1% (ECB), used the

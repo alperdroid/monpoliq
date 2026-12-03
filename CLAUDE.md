@@ -64,9 +64,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   fixed in advance: + financial stress (NFCI/CISS) made it unstable and worse; + market pricing helped one month ahead but
   left no steady state. It is a benchmark, not a forecaster (Fed direction: market 88 vs rule 65 of 103 moves). The Fed's long-run inflation response is
   loosely pinned down (Dec 2026: 1.59 on all months, 90% range 0.2–3.0; 0.21 up to 2008; 0.94 without the 2022–23 hikes): the
-  page says so. It
-  replaced fixed coefficients from an external notebook, fixed "regime probabilities" and a US corporate yield used as
-  the euro credit spread. Never paste coefficients back in; rates come through _shared/market-data.ts.
+  page says so. It replaced fixed coefficients from an external notebook, fixed "regime probabilities" and a US corporate
+  yield used as the euro credit spread. Never paste coefficients back in; rates come through _shared/market-data.ts.
 - Taylor Rule Corner (src/components/predictions/TaylorRulePanel.tsx; edge function taylor-rule; logic in _shared/taylor-rules.ts;
   no AI; rebuilt Dec 2026 at the owner's request): what the standard published rules prescribe, the same rules for both banks:
   Taylor (1993) r* + π + 0.5(π − 2) + 0.5·gap; balanced approach (Yellen 2012) with 1.0 on the gap; first difference
@@ -75,9 +74,14 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   one month late. r* and the output gap: Holston–Laubach–Williams (New York Fed .xlsx, read by _shared/hlw.ts by its headers),
   one quarter late, latest carried forward. Rate: effective fed funds; ECB overnight rate (EONIA, €STR from Oct 2019); monthly
   averages. Record since 2000 off the lower bound (rate < 0.3): distance to the rate set, and 6-month direction against market
-  pricing (2-year minus the rate); market pricing called it better than every rule (Fed 117 vs 93 of 147 for Taylor). Cached
-  12h ('taylor_rules_v2'). It replaced r* = 2% and fixed natural unemployment rates, unemployment used as the output gap without
-  Okun's factor, a "Yellen rule" with 1.0 on inflation, and a static regression that duplicated the Empirical Policy Corner.
+  pricing (2-year minus the rate); market pricing called it better than every rule (Fed 117 vs 93 of 147 for Taylor).
+  "As published then" (Dec 2026): from 2016 the rules also read with r* and the gap as the NY Fed published them at the time
+  (its real-time file, one sheet per vintage from 2015Q4: parseHlwVintages; vintageKnownIn: a vintage is used from two quarters
+  after its last data point, never when over a year old, so none from mid-2021 to March 2023 when HLW was suspended), with a
+  record comparing hindsight and real time on the same months (Fed Taylor: average distance 1.53 → 1.04pp, direction 42 → 44
+  of 58, market 51). Without that file the real-time parts are left out. Cached 12h ('taylor_rules_v3').
+  It replaced r* = 2% and fixed natural unemployment rates, unemployment used as the output gap without Okun's factor, a
+  "Yellen rule" with 1.0 on inflation, and a static regression that duplicated the Empirical Policy Corner.
   Never fit it to the decisions (that is the Empirical corner) and never paste r* or gaps in: they come from the HLW file.
 - Edge over market pricing, 3 and 6 months (Edge Signals panel 1; src/lib/edge-horizon.ts, no AI; asked for by the owner
   Dec 2026): per bank, month by month since 2017, the market benchmark (all we can get, same for both horizons, not
@@ -248,4 +252,4 @@ deno run --allow-read supabase/functions/_shared/tests/modes_test.ts            
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
 deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (13/13)
-deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (14/14)
+deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (20/20)

@@ -4,7 +4,7 @@
 // No AI, no fixed r* or natural rate. Cached 12 hours in analysis_cache.
 
 import { euroHicp, fetchSeries, type SeriesSpec } from '../_shared/market-data.ts';
-import { fetchHlw } from '../_shared/hlw.ts';
+import { fetchHlw, HLW_REALTIME_URL, parseHlwVintages, type HlwVintage } from '../_shared/hlw.ts';
 import { taylorRules, type TaylorResult } from '../_shared/taylor-rules.ts';
 
 const corsHeaders = {
@@ -12,7 +12,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const CACHE_TYPE = 'taylor_rules_v2';
+const CACHE_TYPE = 'taylor_rules_v3';
 const CACHE_TTL_HOURS = 12;
 const START = '1998-01-01';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
@@ -22,10 +22,23 @@ const fred = (id: string): SeriesSpec => ({ tenor: 'Spot', id, source: 'FRED', l
 const ecb = (id: string): SeriesSpec => ({ tenor: 'Spot', id, source: 'ECB', label: id });
 
 
+/** The NY Fed's real-time vintages (1.8MB, one sheet per quarter since 2015Q4); without them the real-time view is left out. */
+async function fetchVintages(): Promise<HlwVintage[]> {
+  try {
+    const r = await fetch(HLW_REALTIME_URL);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await parseHlwVintages(new Uint8Array(await r.arrayBuffer()));
+  } catch (e) {
+    console.log('HLW real-time vintages unavailable:', e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
 async function compute() {
   const fredKey = Deno.env.get('FRED_API_KEY') || undefined;
-  const [hlw, dff, pce, dgs2, eonia, estr, hicp, aaa2y] = await Promise.all([
+  const [hlw, vintages, dff, pce, dgs2, eonia, estr, hicp, aaa2y] = await Promise.all([
     fetchHlw().catch(e => e instanceof Error ? e : new Error(String(e))),
+    fetchVintages(),
     fetchSeries(fred('DFF'), START, fredKey), fetchSeries(fred('PCEPILFE'), START, fredKey), fetchSeries(fred('DGS2'), START, fredKey),
     fetchSeries(ecb('FM/M.U2.EUR.4F.MM.EONIA.HSTA'), '1999-01'), fetchSeries(ecb('EST/B.EU000A2X2A25.WT'), '2019-10'),
     euroHicp(), fetchSeries(ecb('YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y'), START),
@@ -34,8 +47,8 @@ async function compute() {
   if (hlw instanceof Error) return { fed: null, ecb: null, errors: { fed: hlw.message, ecb: hlw.message }, method: 'textbook-rules-v1', generated_at: new Date().toISOString() };
   // the overnight rate: EONIA until €STR began (October 2019)
   const ecbRate = [...eonia.filter(o => o.date < '2019-10'), ...estr];
-  const fed = run(() => taylorRules('FED', { rate: dff, inflation: pce, hlw: hlw.US, market: dgs2 }));
-  const ecbR = run(() => taylorRules('ECB', { rate: ecbRate, inflation: hicp, hlw: hlw.EA, market: aaa2y }));
+  const fed = run(() => taylorRules('FED', { rate: dff, inflation: pce, hlw: hlw.US, market: dgs2, vintages }));
+  const ecbR = run(() => taylorRules('ECB', { rate: ecbRate, inflation: hicp, hlw: hlw.EA, market: aaa2y, vintages }));
   return {
     fed: fed.result, ecb: ecbR.result, errors: { fed: fed.error, ecb: ecbR.error },
     method: 'textbook-rules-v1', generated_at: new Date().toISOString(),
