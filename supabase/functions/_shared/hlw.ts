@@ -38,7 +38,7 @@ async function entryText(e: { data: Uint8Array; method: number } | undefined): P
   if (!e) return '';
   if (e.method === 0) return new TextDecoder().decode(e.data);
   if (e.method !== 8) throw new Error(`zip method ${e.method} not supported`);
-  const stream = new Blob([e.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const stream = new Blob([new Uint8Array(e.data)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return await new Response(stream).text();
 }
 
