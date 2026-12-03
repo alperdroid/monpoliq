@@ -49,11 +49,15 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   curve (6 Mo column), the ECB Data Portal for the ECB series.
 - Empirical Policy Corner (src/components/predictions/EmpiricalPolicyPanel.tsx; edge function policy-reaction; logic in
   _shared/reaction-function.ts; no AI; rebuilt Dec 2026 at the owner's request): each bank's inertial reaction function
-  (Clarida–Galí–Gertler) re-estimated from published data on every refresh (cached 12h, 'policy_reaction_v17'):
+  (Clarida–Galí–Gertler) re-estimated from published data on every refresh (cached 12h, 'policy_reaction_v18'):
   i(t+1) = c + ρ·i(t) + a·(inflation − 2) + b·slack, monthly since 1999, months at the lower bound left out, inputs as
   published by each month end (Fed: core PCE one month late, CBO natural rate minus unemployment one month late; ECB:
-  HICP one month late, spliced from Eurostat after the ECB series ends in 2025; euro-area unemployment two months late
-  against its own 10-year average). Shows the rule-implied ("desired") rate i* = (c + a·π + b·slack)/(1 − ρ), the gap to
+  HICP one month late, spliced from Eurostat after the ECB series ends in 2025; slack = the HLW euro-area output gap,
+  one quarter late (_shared/hlw.ts, hlwKnownIn), else euro-area unemployment two months late against its 10-year average,
+  and the card's label says which). Slack chosen Dec 2026 by a walk-forward test fixed in advance, judged from 2016 on the
+  NY Fed's real-time vintages: the output gap won for the ECB (one-month 0.118 vs 0.126, direction 23 vs 21 of 30;
+  short window, slightly worse from 2005 on today's estimates) and lost for the Fed (0.254 vs 0.231, 38 vs 39 of 52;
+  neutral rate −2% on the full history), so the Fed keeps the unemployment gap. Shows the rule-implied ("desired") rate i* = (c + a·π + b·slack)/(1 − ρ), the gap to
   the actual rate (90% ranges: Newey–West, delta method; a gap is "clear" only when the actual rate is outside the range),
   next month's rule rate, contributions, long-run responses, and a walk-forward record from 2005 (one
   month against "no change"; six-month direction of the rule's gap against market pricing). Chosen from three versions
@@ -243,5 +247,5 @@ deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts 
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
-deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (11/11)
+deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (13/13)
 deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (14/14)

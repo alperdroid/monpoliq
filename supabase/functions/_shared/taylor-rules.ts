@@ -16,7 +16,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { monthRange, type Bank, type Obs } from './reaction-function.ts';
-import type { HlwPoint } from './hlw.ts';
+import { hlwKnownIn, type HlwPoint } from './hlw.ts';
+
+export { hlwKnownIn };
 
 export const TARGET = 2;
 export const TAYLOR_FROM = '2000-01';
@@ -48,20 +50,11 @@ export interface TaylorRow {
 
 const ym = (d: string) => d.slice(0, 7);
 const quarterOf = (m: string) => { const [y, mo] = m.split('-').map(Number); return `${y}Q${Math.ceil(mo / 3)}`; };
-const quarterStart = (m: string) => { const [y, mo] = m.split('-').map(Number); return `${y}-${String(3 * Math.floor((mo - 1) / 3) + 1).padStart(2, '0')}`; };
 
 export function monthlyMean(obs: Obs[]): Map<string, number> {
   const s = new Map<string, [number, number]>();
   for (const o of obs) { const k = ym(o.date), v = s.get(k) ?? [0, 0]; v[0] += o.value; v[1]++; s.set(k, v); }
   return new Map([...s].map(([k, [sum, n]]) => [k, sum / n]));
-}
-
-/** The HLW estimate known in a month: the latest quarter that ended before the month's quarter began. */
-export function hlwKnownIn(hlw: HlwPoint[], month: string): HlwPoint | null {
-  const qs = quarterStart(month);
-  let hit: HlwPoint | null = null;
-  for (const p of hlw) if (p.start < qs) hit = p;
-  return hit;
 }
 
 /** One row per month with everything known at its end; months missing an input are left out. */

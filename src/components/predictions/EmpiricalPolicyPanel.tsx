@@ -82,7 +82,8 @@ function BankCard({ r }: { r: ReactionResult }) {
         <Contribution label={`Inflation ${pp(r.inputs.inflation_gap)}`} value={c.inflation} max={max} />
         <Contribution label={`Slack ${pp(r.inputs.slack)}`} value={c.slack} max={max} />
         <p className="text-[10px] text-muted-foreground">
-          Inflation: {r.labels.inflation}, minus the 2% target. Slack: {r.labels.slack}; positive means a tight labour market.
+          Inflation: {r.labels.inflation}, minus the 2% target. Slack: {r.labels.slack}; positive means the economy runs hot
+          ({r.labels.slack.startsWith('Output gap') ? 'output above its potential' : 'unemployment below its natural rate'}).
         </p>
       </div>
 
@@ -123,6 +124,8 @@ const REFERENCES = [
     use: 'Why only data published by each month end is used (inflation one month late, euro-area unemployment two).' },
   { cite: 'Gerdesmeier, D., & Roffia, B. (2003). Empirical estimates of reaction functions for the euro area. ECB Working Paper No. 206.',
     use: 'The same kind of rule estimated for the ECB.' },
+  { cite: 'Holston, K., Laubach, T., & Williams, J. C. (2023). Measuring the natural rate of interest after COVID-19. Federal Reserve Bank of New York Staff Reports, 1063 (estimates and real-time vintages updated quarterly).',
+    use: 'The euro-area output gap used as the ECB’s slack, and its real-time vintages used to test it.' },
 ];
 
 function Methodology() {
@@ -153,6 +156,14 @@ function Methodology() {
             and the record worse. Market pricing improved the one-month forecast but left no meaningful rule (the rate would never settle), and it is
             already shown as the market&rsquo;s own view on Predictions. The earlier version of this corner (fixed coefficients from an external notebook,
             fixed &ldquo;regime probabilities&rdquo;, a US corporate yield as the euro &ldquo;credit spread&rdquo;) was replaced.
+          </p>
+          <p>
+            Slack, tested in December 2026 with the rule fixed beforehand (adopt only if better on one measure and worse on neither, judged
+            from 2016 with the output gap as the New York Fed published it at the time): its output-gap estimate (Holston–Laubach–Williams)
+            replaced the ECB&rsquo;s unemployment gap (one-month error 0.118 against 0.126, direction 23 against 21 of 30 moves, April 2023 to
+            December 2026; a short window, and from 2005 with today&rsquo;s estimates it was slightly worse, 42 against 45 of 70). For the Fed it
+            did worse (0.254 against 0.231, 38 against 39 of 52) and on the full history implied a neutral rate of −2%, so the Fed keeps the
+            unemployment gap.
           </p>
           <div className="space-y-1.5">
             {REFERENCES.map(r => (

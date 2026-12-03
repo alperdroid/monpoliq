@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts
-import { buildPanel, fitRows, estimateRule, desiredRate, walkForward, monthlyLast, monthRange, reactionFunction, hacCovariance, type Obs } from '../reaction-function.ts';
+import { buildPanel, fitRows, estimateRule, desiredRate, walkForward, monthlyLast, monthRange, reactionFunction, hacCovariance, OUTPUT_GAP_LABEL, RULE_SETTINGS, usesOutputGap, type Obs } from '../reaction-function.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -61,5 +61,16 @@ check('90% ranges hold the estimates, and a gap is clear only outside the range'
   && nr.ranges.desired![1] > nr.ranges.desired![0]
   && nr.gap_clear === (nr.actual_rate < nr.ranges.desired![0] || nr.actual_rate > nr.ranges.desired![1]),
   JSON.stringify({ desired: nr.desired_rate, actual: nr.actual_rate, ranges: nr.ranges, clear: nr.gap_clear }));
+
+// ECB slack: the output gap known by the month end (the quarter before the month's quarter), when the estimates are given
+const gaps = months.filter(m => ['01', '04', '07', '10'].includes(m.slice(5))).map((m, i) => ({ start: m, rstar: 1, gap: Math.sin(i / 3) }));
+const gp = buildPanel('ECB', { ...data, outputGap: gaps });
+const row = gp.find(r => r.month === '2005-05')!;
+check('ECB with the output gap: slack is the gap of the quarter before (2005Q1 for May 2005)', near(row.slack, gaps.find(g => g.start === '2005-01')!.gap)
+  && gp.every(r => r.slack === gaps.filter(g => g.start < `${r.month.slice(0, 5)}${String(3 * Math.floor((+r.month.slice(5) - 1) / 3) + 1).padStart(2, '0')}`).pop()?.gap), JSON.stringify(row));
+const withGap = reactionFunction('ECB', { ...data, outputGap: gaps }), withoutGap = reactionFunction('ECB', data);
+check('the slack label says which measure was used; without the estimates the ECB falls back; the Fed keeps the unemployment gap',
+  withGap.labels.slack === OUTPUT_GAP_LABEL && withoutGap.labels.slack === RULE_SETTINGS.ECB.slackLabel
+  && usesOutputGap('ECB', { outputGap: gaps }) && !usesOutputGap('ECB', { outputGap: [] }) && !usesOutputGap('FED', { outputGap: gaps }));
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

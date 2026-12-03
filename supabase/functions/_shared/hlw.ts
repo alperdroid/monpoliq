@@ -87,6 +87,16 @@ export interface HlwPoint {
   gap: number;
 }
 
+const quarterStart = (m: string) => { const [y, mo] = m.split('-').map(Number); return `${y}-${String(3 * Math.floor((mo - 1) / 3) + 1).padStart(2, '0')}`; };
+
+/** The estimate known in a month (YYYY-MM): the latest quarter that ended before the month's quarter began. */
+export function hlwKnownIn(hlw: HlwPoint[], month: string): HlwPoint | null {
+  const qs = quarterStart(month.slice(0, 7));
+  let hit: HlwPoint | null = null;
+  for (const p of hlw) if (p.start < qs) hit = p;
+  return hit;
+}
+
 /** Excel's day number (1900 system) → YYYY-MM. */
 const excelMonth = (serial: number) => new Date(Date.UTC(1899, 11, 30) + serial * 86400000).toISOString().slice(0, 7);
 

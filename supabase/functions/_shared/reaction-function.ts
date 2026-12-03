@@ -16,6 +16,8 @@
 // pricing calls the direction better (Fed: market 88 vs rule 65 of 103 moves, Dec 2026): it is a benchmark of the bank's own past behaviour.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { hlwKnownIn, type HlwPoint } from './hlw.ts';
+
 export interface Obs { date: string; value: number }
 export type Bank = 'FED' | 'ECB';
 
@@ -26,19 +28,30 @@ export interface RuleData {
   unemployment: Obs[];
   nairu?: Obs[];      // Fed: CBO natural rate (quarterly); ECB: none (its own 10-year average)
   market: Obs[];      // 2-year rate (Fed: Treasury; ECB: AAA euro government): the record's comparison
+  /** ECB: the output gap (HLW, New York Fed), used as slack when given; without it the unemployment gap is used. */
+  outputGap?: HlwPoint[];
 }
 
+// Slack, tested Dec 2026 walk-forward with a rule fixed in advance (adopt only if better on one measure and worse on
+// neither, judged from 2016 with the output gap as published at the time, NY Fed real-time vintages): the HLW output gap
+// won for the ECB (one-month error 0.118 vs 0.126, direction 23 vs 21 of 30 moves, Apr 2023–Dec 2026; from 2005 with
+// today's estimates it was slightly worse, 42 vs 45 of 70) and lost for the Fed (0.254 vs 0.231, 38 vs 39 of 52; on the
+// full history it left a neutral rate of −2%), so the Fed keeps the unemployment gap.
 export const RULE_SETTINGS: Record<Bank, {
   inflationIsIndex: boolean; inflationLag: number; unemploymentLag: number; floor: (r: number) => boolean;
-  inflationLabel: string; slackLabel: string; marketLabel: string; rateLabel: string;
+  useOutputGap: boolean; inflationLabel: string; slackLabel: string; marketLabel: string; rateLabel: string;
 }> = {
-  FED: { inflationIsIndex: true, inflationLag: 1, unemploymentLag: 1, floor: r => r < 0.3,
+  FED: { inflationIsIndex: true, inflationLag: 1, unemploymentLag: 1, floor: r => r < 0.3, useOutputGap: false,
     inflationLabel: 'Core PCE inflation, year on year', slackLabel: 'Unemployment gap (CBO natural rate minus unemployment)',
     marketLabel: '2-year Treasury', rateLabel: 'Effective fed funds rate' },
-  ECB: { inflationIsIndex: false, inflationLag: 1, unemploymentLag: 2, floor: r => r <= 0,
+  ECB: { inflationIsIndex: false, inflationLag: 1, unemploymentLag: 2, floor: r => r <= 0, useOutputGap: true,
     inflationLabel: 'HICP inflation, year on year', slackLabel: 'Unemployment gap (10-year average minus unemployment)',
     marketLabel: '2-year AAA euro government', rateLabel: 'Deposit facility rate' },
 };
+
+export const OUTPUT_GAP_LABEL = 'Output gap (Holston–Laubach–Williams, New York Fed), one quarter late';
+/** Whether this bank's slack is the output gap: its setting says so and the estimates were loaded. */
+export const usesOutputGap = (bank: Bank, d: Pick<RuleData, 'outputGap'>) => RULE_SETTINGS[bank].useOutputGap && !!d.outputGap?.length;
 
 export const INFLATION_TARGET = 2;
 export const WALK_FORWARD_FROM = '2005-01';
@@ -93,6 +106,16 @@ export function buildPanel(bank: Bank, d: RuleData): PanelRow[] {
     infl = y;
   }
   const inflK = shift(infl, months, s.inflationLag);
+  if (usesOutputGap(bank, d)) {
+    // slack = the output gap known by the month end (the latest quarter before the month's quarter)
+    const mkt = monthlyLast(d.market);
+    return months.flatMap(k => {
+      const r = rate.get(k), p = inflK.get(k), g = hlwKnownIn(d.outputGap!, k);
+      if (r == null || p == null || !g) return [];
+      return [{ month: k, rate: r, inflGap: p - INFLATION_TARGET, slack: g.gap,
+        market: mkt.has(k) ? Math.round((mkt.get(k)! - r) * 1000) / 1000 : null, floor: s.floor(r) }];
+    });
+  }
   const u = shift(monthlyLast(d.unemployment), months, s.unemploymentLag);
   let star: Map<string, number>;
   if (d.nairu?.length) star = ffill(monthlyLast(d.nairu), months);
@@ -288,7 +311,7 @@ export function reactionFunction(bank: Bank, d: RuleData): ReactionResult {
     ranges, gap_clear: !!ranges.desired && (now.rate < ranges.desired[0] || now.rate > ranges.desired[1]),
     inputs: { inflation_gap: r2(now.inflGap)!, slack: r2(now.slack)!, market_spread: now.market },
     contributions: { neutral: r2(lr(rule.c)), inflation: r2(lr(rule.a * now.inflGap)), slack: r2(lr(rule.b * now.slack)) },
-    labels: { rate: s.rateLabel, inflation: s.inflationLabel, slack: s.slackLabel, market: s.marketLabel },
+    labels: { rate: s.rateLabel, inflation: s.inflationLabel, slack: usesOutputGap(bank, d) ? OUTPUT_GAP_LABEL : s.slackLabel, market: s.marketLabel },
     record: walkForward(panel),
   };
 }

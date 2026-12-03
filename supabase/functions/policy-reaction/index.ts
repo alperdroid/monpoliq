@@ -1,17 +1,19 @@
 // Empirical Policy Corner: each bank's reaction function, re-estimated from published data on every refresh
 // (_shared/reaction-function.ts: inertial rule on inflation and slack, off the lower bound, judged walk-forward).
 // No AI, no pasted coefficients. Rates and curves come through _shared/market-data.ts; euro-area HICP after the
-// ECB's series ends (Bulgaria's entry, 2026) from Eurostat. Cached 12 hours in analysis_cache.
+// ECB's series ends (Bulgaria's entry, 2026) from Eurostat. ECB slack: the New York Fed's output gap (HLW; the
+// unemployment gap if that file cannot be read, and the card says so). Cached 12 hours in analysis_cache.
 
 import { euroHicp, fetchSeries, type SeriesSpec } from '../_shared/market-data.ts';
 import { reactionFunction, type ReactionResult } from '../_shared/reaction-function.ts';
+import { fetchHlw } from '../_shared/hlw.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const CACHE_TYPE = 'policy_reaction_v17';
+const CACHE_TYPE = 'policy_reaction_v18';
 const CACHE_TTL_HOURS = 12;
 const START = '1998-01-01';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
@@ -23,7 +25,8 @@ const ecb = (id: string): SeriesSpec => ({ tenor: 'Spot', id, source: 'ECB', lab
 
 async function compute() {
   const fredKey = Deno.env.get('FRED_API_KEY') || undefined;
-  const [dff, pce, unrate, nrou, dgs2, dfr, hicp, eaUnemp, aaa2y] = await Promise.all([
+  const [hlw, dff, pce, unrate, nrou, dgs2, dfr, hicp, eaUnemp, aaa2y] = await Promise.all([
+    fetchHlw().catch(e => { console.log('HLW estimates unavailable:', e instanceof Error ? e.message : e); return null; }),
     fetchSeries(fred('DFF'), START, fredKey), fetchSeries(fred('PCEPILFE'), START, fredKey),
     fetchSeries(fred('UNRATE'), START, fredKey), fetchSeries(fred('NROU'), START, fredKey),
     fetchSeries(fred('DGS2'), START, fredKey),
@@ -33,7 +36,7 @@ async function compute() {
   ]);
   const run = (f: () => ReactionResult) => { try { return { result: f(), error: null }; } catch (e) { return { result: null, error: e instanceof Error ? e.message : String(e) }; } };
   const fed = run(() => reactionFunction('FED', { rate: dff, inflation: pce, unemployment: unrate, nairu: nrou, market: dgs2 }));
-  const ecbR = run(() => reactionFunction('ECB', { rate: dfr, inflation: hicp, unemployment: eaUnemp, market: aaa2y }));
+  const ecbR = run(() => reactionFunction('ECB', { rate: dfr, inflation: hicp, unemployment: eaUnemp, market: aaa2y, outputGap: hlw?.EA }));
   return {
     fed: fed.result, ecb: ecbR.result, errors: { fed: fed.error, ecb: ecbR.error },
     method: 'inertial-rule-v1', generated_at: new Date().toISOString(),
