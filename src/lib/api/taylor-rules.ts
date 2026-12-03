@@ -24,6 +24,8 @@ export interface TaylorRuleReading {
   direction: { moves: number; right: number; market_right: number; n: number; from: string | null };
   /** From 2016, on the months with a NY Fed vintage: as published then, and with today's estimates on the same months. */
   realtime: { published: RuleRecord; today: RuleRecord } | null;
+  /** Lowest and highest prescription across the published r* estimates; null for rules without r*. */
+  prescription_range: [number, number] | null;
 }
 
 export interface TaylorResult {
@@ -32,6 +34,8 @@ export interface TaylorResult {
   actual_rate: number;
   at_floor: boolean;
   inputs: { inflation: number; inflation_month: string; rstar: number; output_gap: number; hlw_quarter: string };
+  /** Published r* estimates known in the reading's month (HLW first). */
+  rstar_estimates: { label: string; source: string; value: number; as_of: string }[];
   rules: TaylorRuleReading[];
   spread_bp: number | null;
   /** Prescriptions with today's estimates (by rule id) and as published then (`<id>_rt`, from 2016). */

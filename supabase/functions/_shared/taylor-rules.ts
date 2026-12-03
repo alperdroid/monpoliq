@@ -34,6 +34,18 @@ export interface TaylorData {
   market: Obs[];     // 2-year rate: the direction record's comparison
   /** The NY Fed's real-time vintages (optional): the rules as they read with the estimates published at the time. */
   vintages?: HlwVintage[];
+  /** Other published estimates of r* (optional): the level rules are also read with each, as a range. */
+  rstarSources?: RstarSource[];
+}
+
+/** A published r* estimate: quarterly (taken one quarter late, like HLW) or dated (known from its date), in real terms. */
+export interface RstarSource { label: string; source: string; quarterly?: HlwPoint[]; dated?: Obs[] }
+
+/** The value of an r* source known in a month, with the period it refers to. */
+export function rstarKnownIn(src: RstarSource, month: string): { value: number; as_of: string } | null {
+  if (src.quarterly) { const h = hlwKnownIn(src.quarterly, month); return h ? { value: h.rstar, as_of: quarterOf(h.start) } : null; }
+  const hit = (src.dated ?? []).filter(o => o.date.slice(0, 7) <= month).sort((a, b) => a.date.localeCompare(b.date)).pop();
+  return hit ? { value: hit.value, as_of: hit.date.slice(0, 7) } : null;
 }
 
 export const TAYLOR_SETTINGS: Record<Bank, { inflationIsIndex: boolean; hlwKey: 'US' | 'EA'; rateLabel: string; inflationLabel: string; marketLabel: string; economy: string }> = {
@@ -146,6 +158,8 @@ export interface TaylorRuleReading {
   fit: RuleFit; direction: RuleDirection;
   /** From REALTIME_FROM, on the months with a vintage: as published then, and with today's estimates on the same months. */
   realtime: { published: RuleRecord; today: RuleRecord } | null;
+  /** Lowest and highest prescription across the published r* estimates; null for rules that do not use r*. */
+  prescription_range: [number, number] | null;
 }
 
 export interface TaylorResult {
@@ -154,6 +168,8 @@ export interface TaylorResult {
   actual_rate: number;
   at_floor: boolean;
   inputs: { inflation: number; inflation_month: string; rstar: number; output_gap: number; hlw_quarter: string };
+  /** The published r* estimates known in the reading's month (HLW first). */
+  rstar_estimates: { label: string; source: string; value: number; as_of: string }[];
   rules: TaylorRuleReading[];
   /** Highest minus lowest prescription of the three rules with today's r* (bp). */
   spread_bp: number | null;
@@ -188,18 +204,26 @@ export function taylorRules(bank: Bank, d: TaylorData): TaylorResult {
   const s = TAYLOR_SETTINGS[bank];
   const rt = d.vintages?.length ? realtimeInputs(rows, d.vintages, s.hlwKey) : new Map();
   const asPublished = (r: TaylorRow): TaylorRow | null => { const x = rt.get(r.month); return x ? { ...r, rstar: x.rstar, gap: x.gap, gapYearBefore: x.gapYearBefore } : null; };
+  const estimates = [
+    { label: 'Holston–Laubach–Williams', source: 'New York Fed', value: round(now.rstar), as_of: now.hlwQuarter },
+    ...(d.rstarSources ?? []).flatMap(src => { const k = rstarKnownIn(src, now.month); return k ? [{ label: src.label, source: src.source, value: round(k.value), as_of: k.as_of }] : []; }),
+  ];
   const readings: TaylorRuleReading[] = RULES.map(rule => {
     const v = rule.f(now);
+    const across = estimates.map(e => rule.f({ ...now, rstar: e.value })).filter((x): x is number => x != null);
+    const range: [number, number] | null = across.length > 1 && Math.max(...across) - Math.min(...across) > 1e-9 ? [round(Math.min(...across)), round(Math.max(...across))] : null;
     const published = (r: TaylorRow) => { const x = asPublished(r); return x ? rule.f(x) : null; };
     return { id: rule.id, name: rule.name, formula: rule.formula, source: rule.source,
       prescription: v == null ? null : round(v), gap_bp: v == null ? null : Math.round((v - now.rate) * 100), ...ruleRecord(rows, rule.f),
-      realtime: rt.size ? { published: ruleRecord(rows, published, REALTIME_FROM), today: ruleRecord(rows, r => (rt.has(r.month) ? rule.f(r) : null), REALTIME_FROM) } : null };
+      realtime: rt.size ? { published: ruleRecord(rows, published, REALTIME_FROM), today: ruleRecord(rows, r => (rt.has(r.month) ? rule.f(r) : null), REALTIME_FROM) } : null,
+      prescription_range: range };
   });
   const main = readings.filter(r => r.id !== 'taylor_fixed' && r.prescription != null).map(r => r.prescription!);
   const rtMonths = [...rt.keys()].sort();
   return {
     bank, as_of: now.month, actual_rate: round(now.rate), at_floor: now.rate < FLOOR,
     inputs: { inflation: round(now.infl), inflation_month: prevMonth(now.month), rstar: round(now.rstar), output_gap: round(now.gap), hlw_quarter: now.hlwQuarter },
+    rstar_estimates: estimates,
     rules: readings,
     spread_bp: main.length ? Math.round((Math.max(...main) - Math.min(...main)) * 100) : null,
     series: rows.filter(r => r.month >= TAYLOR_FROM).map(r => {

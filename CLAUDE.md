@@ -79,7 +79,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   (its real-time file, one sheet per vintage from 2015Q4: parseHlwVintages; vintageKnownIn: a vintage is used from two quarters
   after its last data point, never when over a year old, so none from mid-2021 to March 2023 when HLW was suspended), with a
   record comparing hindsight and real time on the same months (Fed Taylor: average distance 1.53 → 1.04pp, direction 42 → 44
-  of 58, market 51). Without that file the real-time parts are left out. Cached 12h ('taylor_rules_v3').
+  of 58, market 51). Without that file the real-time parts are left out. r* range (Fed): the level rules are also read with
+  the other published estimates (rstarSources, rstarKnownIn): Laubach–Williams (NY Fed, US only, parseLw: one-sided columns)
+  and the FOMC's SEP median longer-run funds rate (FRED FEDTARMDLR) minus 2; Dec 2026: 1.01–1.54%, Taylor 4.84–5.37%. The
+  ECB publishes no regular r*, so the euro area has HLW alone. Cached 12h ('taylor_rules_v4').
   It replaced r* = 2% and fixed natural unemployment rates, unemployment used as the output gap without Okun's factor, a
   "Yellen rule" with 1.0 on inflation, and a static regression that duplicated the Empirical Policy Corner.
   Never fit it to the decisions (that is the Empirical corner) and never paste r* or gaps in: they come from the HLW file.
@@ -252,4 +255,4 @@ deno run --allow-read supabase/functions/_shared/tests/modes_test.ts            
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
 deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (13/13)
-deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (20/20)
+deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (23/23)

@@ -167,6 +167,35 @@ export function vintageKnownIn(vintages: HlwVintage[], month: string): HlwVintag
   return hit && monthQIndex(month) - qIndex(hit.quarter) <= 4 ? hit : null;
 }
 
+export const LW_URL = 'https://www.newyorkfed.org/medialibrary/media/research/economists/williams/data/Laubach_Williams_current_estimates.xlsx';
+
+/**
+ * Laubach–Williams (US only; the model HLW extends), "data" sheet: under "One-Sided Estimates" the columns rstar, g, z,
+ * Output gap; the two-sided estimates follow and are not used (they look ahead).
+ */
+export function parseLw(rows: Record<string, string>[]): HlwPoint[] {
+  const head = rows.findIndex(r => Object.values(r).some(v => /^date$/i.test(v)) && Object.values(r).some(v => /^rstar$/i.test(v)));
+  if (head < 0) throw new Error('LW: header row not found');
+  const colIndex = (c: string) => [...c].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  const cols = Object.entries(rows[head]).sort((x, y) => colIndex(x[0]) - colIndex(y[0]));
+  const dateCol = cols.find(([, v]) => /^date$/i.test(v))![0];
+  const rc = cols.find(([, v]) => /^rstar$/i.test(v))![0];
+  const gc = cols.find(([c, v]) => /^output gap$/i.test(v) && colIndex(c) > colIndex(rc))?.[0];
+  if (!gc) throw new Error('LW: no output gap column');
+  const out: HlwPoint[] = [];
+  for (const r of rows.slice(head + 1)) {
+    const d = Number(r[dateCol]), rs = Number(r[rc]), g = Number(r[gc]);
+    if (r[dateCol] && Number.isFinite(d) && d > 0 && r[rc] && Number.isFinite(rs) && Number.isFinite(g)) out.push({ start: excelMonth(d), rstar: rs, gap: g });
+  }
+  return out.sort((x, y) => x.start.localeCompare(y.start));
+}
+
+export async function fetchLw(): Promise<HlwPoint[]> {
+  const r = await fetch(LW_URL);
+  if (!r.ok) throw new Error(`LW estimates: HTTP ${r.status}`);
+  return parseLw(await (await xlsxWorkbook(new Uint8Array(await r.arrayBuffer()))).sheet('data'));
+}
+
 /** Both economies' estimates from the published file. */
 export async function fetchHlw(): Promise<{ US: HlwPoint[]; EA: HlwPoint[] }> {
   const r = await fetch(HLW_URL);

@@ -30,11 +30,14 @@ function Reading({ r }: { r: TaylorResult }) {
   const side = gLo > 15 ? `all above the policy rate, by ${gLo}–${gHi}bp` : gHi < -15 ? `all below the policy rate, by ${-gHi}–${-gLo}bp`
     : `on both sides of the policy rate (${bp(gLo)} to ${bp(gHi)})`;
   const rstarMoves = fixed?.prescription != null && taylor?.prescription != null ? Math.round((fixed.prescription - taylor.prescription) * 100) : null;
+  const est = r.rstar_estimates ?? [];
+  const lo_r = Math.min(...est.map(e => e.value)), hi_r = Math.max(...est.map(e => e.value));
   return (
     <p className="text-xs">
       The three rules put the rate at {pct(lo)}–{pct(hi)}, {side}. They differ by {r.spread_bp}bp among themselves
       {rstarMoves != null && <>; with Taylor&rsquo;s original neutral rate of 2% in place of today&rsquo;s estimate the Taylor rule would say {pct(fixed!.prescription)}, {Math.abs(rstarMoves)}bp {rstarMoves > 0 ? 'higher' : 'lower'}</>}.
-      No single rule is &ldquo;the&rdquo; Taylor rule, and the neutral rate is the least certain input.
+      {est.length > 1 && taylor?.prescription_range && <> Across the {est.length} published estimates of r* ({pct(lo_r)}–{pct(hi_r)}) the Taylor rule says {pct(taylor.prescription_range[0])}–{pct(taylor.prescription_range[1])}.</>}
+      {' '}No single rule is &ldquo;the&rdquo; Taylor rule, and the neutral rate is the least certain input.
     </p>
   );
 }
@@ -64,7 +67,12 @@ function BankView({ r }: { r: TaylorResult }) {
         <div className="rounded-lg bg-muted/30 p-2">
           <p className="text-[10px] text-muted-foreground">Neutral real rate (r*)</p>
           <p className="font-mono text-base font-semibold">{pct(r.inputs.rstar)}</p>
-          <p className="text-[9px] text-muted-foreground">HLW, {r.inputs.hlw_quarter}</p>
+          <p className="text-[9px] text-muted-foreground">
+            HLW, {r.inputs.hlw_quarter}
+            {(r.rstar_estimates?.length ?? 0) > 1
+              ? ` · ${Math.min(...r.rstar_estimates.map(e => e.value)).toFixed(2)}–${Math.max(...r.rstar_estimates.map(e => e.value)).toFixed(2)}% across ${r.rstar_estimates.length} estimates`
+              : ' · the only regular estimate'}
+          </p>
         </div>
         <div className="rounded-lg bg-muted/30 p-2">
           <p className="text-[10px] text-muted-foreground">Output gap</p>
@@ -91,7 +99,10 @@ function BankView({ r }: { r: TaylorResult }) {
                   <span className="block text-[9px] text-muted-foreground">{x.source}</span>
                 </td>
                 <td className="py-1.5 pr-2 font-mono text-[10px] text-muted-foreground hidden sm:table-cell">{x.formula}</td>
-                <td className="py-1.5 pr-2 text-right font-mono">{pct(x.prescription)}</td>
+                <td className="py-1.5 pr-2 text-right font-mono">
+                  {pct(x.prescription)}
+                  {x.prescription_range && <span className="block text-[9px] text-muted-foreground whitespace-nowrap">{x.prescription_range[0].toFixed(2)}–{x.prescription_range[1].toFixed(2)} by r*</span>}
+                </td>
                 <td className={cn('py-1.5 text-right font-mono', x.id === 'taylor_fixed' ? 'text-muted-foreground' : signCls(x.gap_bp))}>{bp(x.gap_bp)}</td>
               </tr>
             ))}
@@ -258,10 +269,12 @@ const REFERENCES = [
   { cite: 'Orphanides, A. (2001). Monetary policy rules based on real-time data. American Economic Review, 91(4), 964–985.',
     use: 'Why the history is read with care: estimates of the gap made at the time differed from today’s.' },
   { cite: 'Holston, K., Laubach, T., & Williams, J. C. (2023). Measuring the natural rate of interest after COVID-19. Federal Reserve Bank of New York Staff Reports, 1063 (estimates updated quarterly).',
-    use: 'r* and the output gap for the US and the euro area (one-sided estimates, the same model for both).' },
+    use: 'r* and the output gap for the US and the euro area (one-sided estimates, the same model for both), and the real-time releases since 2015Q4.' },
+  { cite: 'Laubach, T., & Williams, J. C. (2003). Measuring the natural rate of interest. Review of Economics and Statistics, 85(4), 1063–1070 (estimates updated quarterly by the New York Fed).',
+    use: 'A second published r* for the US, in the range shown for the Fed.' },
 ];
 
-function Methodology() {
+function Methodology({ r_est }: { r_est: TaylorResult['rstar_estimates'] }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="rounded-xl border bg-card p-3 space-y-2">
@@ -282,7 +295,13 @@ function Methodology() {
             Cautions. r* is estimated with wide uncertainty and moves the level rules one for one: the row with Taylor&rsquo;s original 2% shows
             how much. The history uses today&rsquo;s estimates of r* and the gap unless &ldquo;as published then&rdquo; is chosen, which from 2016
             uses the New York Fed&rsquo;s real-time releases (one per quarter, each taken from about two quarters after its last data point,
-            none when the latest is more than a year old). Below zero the rules cannot be followed. Nothing is fitted to the bank&rsquo;s decisions here; the Empirical Policy Corner above estimates its own rule instead.
+            none when the latest is more than a year old). Below zero the rules cannot be followed. Nothing is fitted to the bank&rsquo;s
+            decisions here; the Empirical Policy Corner above estimates its own rule instead.
+          </p>
+          <p>
+            Other published estimates of r*, shown as a range for the Fed: Laubach–Williams (New York Fed, US only) and the FOMC&rsquo;s median
+            longer-run funds rate in its Summary of Economic Projections, minus the 2% target. The ECB publishes no regular estimate, so the euro
+            area has Holston–Laubach–Williams alone.{r_est.length > 0 && <> Latest: {r_est.map(e => `${e.label} ${e.value.toFixed(2)}% (${e.as_of})`).join('; ')}.</>}
           </p>
           <p>
             Rebuilt December 2026. The earlier version fixed r* at 2% and the natural unemployment rate at 4.4% (Fed) and 6.1% (ECB), used the
@@ -339,7 +358,7 @@ export function TaylorRulePanel() {
         )}
       </div>
       {data && <p className="text-[10px] text-muted-foreground text-right">Computed {new Date(data.generated_at).toLocaleString()}</p>}
-      <Methodology />
+      <Methodology r_est={r?.rstar_estimates ?? []} />
     </div>
   );
 }

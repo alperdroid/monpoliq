@@ -1,6 +1,6 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts
-import { xlsxSheet, parseHlw, zipEntries, parseHlwVintages, vintageKnownIn, HLW_SHEET, type HlwPoint, type HlwVintage } from '../hlw.ts';
-import { buildTaylorPanel, hlwKnownIn, monthlyMean, ruleRecord, realtimeInputs, RULES, taylorRules, FLOOR, type TaylorRow } from '../taylor-rules.ts';
+import { xlsxSheet, parseHlw, parseLw, zipEntries, parseHlwVintages, vintageKnownIn, HLW_SHEET, type HlwPoint, type HlwVintage } from '../hlw.ts';
+import { buildTaylorPanel, hlwKnownIn, monthlyMean, ruleRecord, realtimeInputs, rstarKnownIn, RULES, taylorRules, FLOOR, type TaylorRow } from '../taylor-rules.ts';
 import { monthRange, type Obs } from '../reaction-function.ts';
 
 let pass = 0, total = 0;
@@ -136,5 +136,26 @@ check('real-time record: hindsight and as published on the same months', tr.toda
   && near(tr.published.fit.mean_gap - tr.today.fit.mean_gap, 1.5, 0.011) && tr.today.fit.from === tr.published.fit.from, JSON.stringify(tr));
 const noRt = taylorRules('FED', { ...rtData, vintages: [] });
 check('without the vintages the real-time view is left out', noRt.realtime === null && noRt.rules.every(x => x.realtime === null));
+
+// ── other published r*: Laubach–Williams (one-sided columns only) and dated estimates; the level rules as a range ──
+const lwRows = [
+  { A: 'Estimates based on data available on November 25, 2026.  Final data point: 2026Q3' },
+  { C: 'One-Sided Estimates', H: 'Two-Sided Estimates' },
+  { A: 'Date', C: 'rstar', D: 'g', E: 'z', F: 'Output gap', H: 'rstar', I: 'g', J: 'z', K: 'Output gap' },
+  { A: '46113', C: '1.59', D: '2.5', E: '-1', F: '0.59', H: '1.54', K: '0.18' },
+  { A: '46204', C: '1.54', D: '2.6', E: '-1.2', F: '0.37', H: '9', K: '9' },
+];
+const lw = parseLw(lwRows);
+check('Laubach–Williams: the one-sided r* and gap, not the two-sided', lw.length === 2 && lw[1].start === '2026-07' && near(lw[1].rstar, 1.54) && near(lw[0].gap, 0.59), JSON.stringify(lw));
+const sep = { label: 'FOMC', source: 'SEP', dated: [{ date: '2026-06-17', value: 1.1 }, { date: '2026-09-16', value: 1.2 }] };
+check('r* sources known in a month: quarterly one quarter late, dated from their date',
+  rstarKnownIn({ label: 'LW', source: 'NY Fed', quarterly: lw }, '2026-11')?.as_of === '2026Q3' && rstarKnownIn({ label: 'LW', source: 'NY Fed', quarterly: lw }, '2026-09')?.as_of === '2026Q2'
+  && rstarKnownIn(sep, '2026-09')?.value === 1.2 && rstarKnownIn(sep, '2026-08')?.value === 1.1 && rstarKnownIn(sep, '2026-05') === null);
+const ranged = taylorRules('FED', { ...rtData, rstarSources: [{ label: 'high', source: 'x', dated: [{ date: '2015-01-01', value: 2.5 }] }] });
+const tRange = ranged.rules.find(x => x.id === 'taylor')!.prescription_range, fdRange = ranged.rules.find(x => x.id === 'first_difference')!.prescription_range;
+// today's r* is 1, the other source 2.5: the Taylor rule moves one for one; the first-difference rule has no r*
+check('the level rules read with every published r*; rules without r* have no range', ranged.rstar_estimates.length === 2
+  && !!tRange && near(tRange[1] - tRange[0], 1.5, 0.011) && fdRange === null && taylorRules('FED', rtData).rules.every(x => x.prescription_range === null),
+  JSON.stringify({ est: ranged.rstar_estimates, tRange }));
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);
