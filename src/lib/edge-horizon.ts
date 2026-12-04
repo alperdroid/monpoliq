@@ -21,6 +21,11 @@
 // Recorded alongside: the voters' median (every rate-setter with communications; a second try, Dec 2026).
 // Tried and not adopted (Dec 2026): Treasury yields net of the term premium (ACM, Kim–Wright) as the Fed
 // benchmark: the market alone scored worse with them, so the plain curve stays the harder benchmark.
+// Also tried for an edge-v2 (Dec 2026, rule fixed before running: beat v1 in both 2019–22 and 2023–26 on Brier
+// and bp in 3 of 4 bank-horizon pairs, worse overall in none): the curve as one horizon-matched spread, or as
+// level and slope (worse); one ordered cut < hold < hike fit (better in 2 of 4 pairs, mixed in the others: the
+// nearest miss); Fed and ECB pooled (much better for the ECB, worse for the Fed); the Empirical corner's rule
+// gap, walk-forward (worse everywhere: large gaps, ridge extrapolates). None adopted; v1 stands.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { fitDecisionModel, predictDecision } from '@/lib/empirical-model';

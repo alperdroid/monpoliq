@@ -105,7 +105,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   presidents' (FRASER) history is loaded (votersHistoryMissing) and the rates come from the backend (never from the browser's fallback reads). scoreRecorded() judges them when the horizon passes: that live record is the real test. Recorded
   alongside: market alone, + Board median (the model), + voters' median (every rate-setter; a second try, Dec 2026:
   Fed sized moves slightly better, calls worse, also with the FRASER presidents; ECB worse). Tried and not adopted: Treasuries net of the term premium (NY Fed ACM,
-  Kim–Wright on FRED) as the Fed benchmark; the market alone scored worse with them, so the plain curve stays. Shown on
+  Kim–Wright on FRED) as the Fed benchmark; the market alone scored worse with them, so the plain curve stays. Also tried
+  for an edge-v2 (Dec 2026, rule fixed in advance: beat v1 in both periods on Brier and bp in 3 of 4 bank-horizon pairs,
+  worse overall in none; market and economic signals only, owner's preference: no forecasts such as FOMC dots or dealer
+  surveys): one horizon-matched spread; level + slope; ordered logit (2 of 4, the nearest miss); Fed+ECB pooled (ECB much
+  better, Fed worse); the Empirical corner's rule gap (worse everywhere). None adopted. Shown on
   Edge Signals and on Predictions ("where we claim an edge"): at the next meeting the market is the better guide.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
   the blackout, marginal statement tone and FOMC dissents, press-conference prepared vs Q&A (with minutes/accounts vs
