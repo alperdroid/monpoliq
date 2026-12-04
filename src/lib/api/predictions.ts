@@ -73,6 +73,7 @@ export async function fetchAIPredictions(): Promise<AIPredictionResponse> {
 
   const data = await resp.json();
   if (data?.unavailable) throw new Error(`Paused: ${data.error || 'AI service unavailable'}`);
+  if (data?.error) throw new Error(`Prediction failed: ${data.error}`);
   return data;
 }
 

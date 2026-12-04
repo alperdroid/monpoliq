@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { publishedIndex, currentPolicyRate, MEETINGS_2026, POLICY_ACTIONS } from "../_shared/scoring-weights.ts";
 import { aiToolCall, AIUnavailable, unavailableBody } from "../_shared/ai.ts";
 import { fetchCurve, type MarketCurve } from "../_shared/market-data.ts";
+import { streamJsonResponse } from "../_shared/stream-json.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -10,9 +11,14 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
-serve(async (req) => {
+serve((req) => {
   if (req.method === "OPTIONS")
     return new Response(null, { headers: corsHeaders });
+
+  return streamJsonResponse(() => generatePrediction(req), corsHeaders);
+});
+
+async function generatePrediction(req: Request): Promise<Response> {
 
   try {
 
@@ -119,7 +125,7 @@ serve(async (req) => {
       // the Fed's policy rate is a range: compare with its midpoint
       const level = bank === "FED" ? c.policy_rate - 0.125 : c.policy_rate;
       const pts = c.points.filter(p => p.tenor !== "Spot" && p.rate != null)
-        .map(p => ({ tenor: p.tenor, rate: p.rate!, date: p.date, spread_bp: Math.round((p.rate! - level) * 100) }));
+        .flatMap(p => p.rate == null ? [] : [{ tenor: p.tenor, rate: p.rate, date: p.date, spread_bp: Math.round((p.rate - level) * 100) }]);
       const name = bank === "FED" ? `target range midpoint ${level.toFixed(3)}%` : `deposit rate ${level.toFixed(2)}%`;
       return {
         text: `${bank} (${name}): ${pts.map(p => `${p.tenor} ${p.rate.toFixed(2)}% (${p.spread_bp >= 0 ? "+" : ""}${p.spread_bp}bp)`).join(", ")}${pts[0]?.date ? `, as of ${pts[0].date}` : ""}`,
@@ -490,4 +496,4 @@ Consider current market expectations, geopolitical tensions, and any emerging ri
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}

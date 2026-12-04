@@ -49,7 +49,7 @@ export function zipFirstEntry(zip: Uint8Array): { data: Uint8Array; method: numb
 /** The first file of a zip archive as a stream of text, inflated as it is read (no whole copy in memory). */
 export function unzipFirstText(zip: Uint8Array): ReadableStream<string> {
   const { data, method } = zipFirstEntry(zip);
-  const bytes = new Blob([data]).stream();
+  const bytes = new Blob([new Uint8Array(data)]).stream();
   const raw = method === 8 ? bytes.pipeThrough(new DecompressionStream('deflate-raw')) : bytes;
   return raw.pipeThrough(new TextDecoderStream() as unknown as ReadableWritablePair<string, Uint8Array>);
 }
@@ -58,7 +58,7 @@ export function unzipFirstText(zip: Uint8Array): ReadableStream<string> {
 export async function unzipFirst(zip: Uint8Array): Promise<Uint8Array> {
   const { data, method } = zipFirstEntry(zip);
   if (method === 0) return data;
-  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const stream = new Blob([new Uint8Array(data)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
