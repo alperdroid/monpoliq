@@ -25,7 +25,9 @@
 // and bp in 3 of 4 bank-horizon pairs, worse overall in none): the curve as one horizon-matched spread, or as
 // level and slope (worse); one ordered cut < hold < hike fit (better in 2 of 4 pairs, mixed in the others: the
 // nearest miss); Fed and ECB pooled (much better for the ECB, worse for the Fed); the Empirical corner's rule
-// gap, walk-forward (worse everywhere: large gaps, ridge extrapolates). None adopted; v1 stands.
+// gap, walk-forward (worse everywhere: large gaps, ridge extrapolates). None passed that rule; the owner then asked
+// for the best model of all the tests: edge-v2 (src/lib/edge-v2.ts) takes the best fit per bank, horizon and measure,
+// is the model shown, and is recorded beside this frozen v1.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { fitDecisionModel, predictDecision } from '@/lib/empirical-model';
@@ -87,9 +89,18 @@ function medianOf(vs: { name: string; stance: number | null }[]): Median {
  * Median tone as of `date` (communications in the 120 days before, swing-voter map weighting): of the Board
  * (Fed Board of Governors / ECB Executive Board, the model's signal) and of every voter (the recorded second try).
  */
+// memoised per communications list (the same list gives the same medians): ~17ms each, and v1, v2 and the recorded
+// calls all read every month end of the history
+const medianCache = new WeakMap<Item[], Map<string, { board: Median; voters: Median }>>();
 export function mediansAt(items: Item[], bank: Bank, date: string): { board: Median; voters: Median } {
+  let cache = medianCache.get(items);
+  if (!cache) { cache = new Map(); medianCache.set(items, cache); }
+  const key = `${bank}|${date}`, hit = cache.get(key);
+  if (hit) return hit;
   const voters = swingVoterMap(items, bank, date).voters;
-  return { board: medianOf(voters.filter(v => v.institution === BOARD_INSTITUTION[bank])), voters: medianOf(voters) };
+  const res = { board: medianOf(voters.filter(v => v.institution === BOARD_INSTITUTION[bank])), voters: medianOf(voters) };
+  cache.set(key, res);
+  return res;
 }
 
 /** The median tone of Board members with communications in the 120 days to `date` (swing-voter map weighting). */
@@ -245,7 +256,8 @@ export function bankEdge(items: Item[], bank: Bank, rates: EdgeRates, today: str
 
 // ── Recorded month-end calls (the live test) ──
 
-export type Variant = 'market' | 'board' | 'voters';
+/** v1 records market, board and voters; edge-v2's records (src/lib/edge-v2.ts) hold market and model. */
+export type Variant = 'market' | 'board' | 'voters' | 'model';
 export const VARIANTS: Variant[] = ['market', 'board', 'voters'];
 
 export interface EdgeCallRecord {
@@ -254,7 +266,7 @@ export interface EdgeCallRecord {
   /** The month end the call is for: only data dated on or before it, fits on months whose outcome was known by then. */
   asOf: string;
   inputs: { market: Record<Horizon, number[] | null>; board: number; voters: number; offFloor: 0 | 1 };
-  calls: Record<Horizon, Record<Variant, HorizonCall | null>>;
+  calls: Record<Horizon, Partial<Record<Variant, HorizonCall | null>>>;
   /** When it was stored (set by the database). */
   recordedAt?: string;
 }
@@ -272,7 +284,7 @@ export function monthEndCall(items: Item[], bank: Bank, rates: EdgeRates, asOf: 
   const change = (d: string, H: Horizon) => policyRateOn(bank, addMonths(d, H)) - policyRateOn(bank, d);
   const xOf = (m: typeof now, H: Horizon, v: Variant) =>
     v === 'market' ? m.market[H]! : [...m.market[H]!, (v === 'board' ? m.board : m.voters) * m.offFloor];
-  const calls = {} as Record<Horizon, Record<Variant, HorizonCall | null>>;
+  const calls = {} as Record<Horizon, Partial<Record<Variant, HorizonCall | null>>>;
   for (const H of HORIZONS) {
     const train = months.filter(m => m.market[H] && addMonths(m.date, H) <= asOf);
     const ok = train.length >= MIN_TRAIN && !!now?.market[H];
@@ -310,7 +322,7 @@ export function scoreRecorded(records: EdgeCallRecord[], today: string): Recorde
     const ch = known ? policyRateOn(r.bank, due) - policyRateOn(r.bank, r.asOf) : null;
     const outcome = ch == null ? null : cls(ch);
     const scores: RecordedOutcome['scores'] = {};
-    if (outcome) for (const v of VARIANTS) {
+    if (outcome) for (const v of [...VARIANTS, 'model'] as Variant[]) {
       const c = r.calls?.[H]?.[v];
       if (c) scores[v] = { brier: Math.round(brier(c.probs, outcome) * 1000) / 1000, errorBp: Math.round(Math.abs(c.expectedBp - ch! * 100)) };
     }

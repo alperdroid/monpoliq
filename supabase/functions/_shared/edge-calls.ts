@@ -9,7 +9,8 @@
 export const EDGE_CALL_TYPE = 'edge-call';
 /** First month end recorded live (EDGE_MODEL.firstCall): nothing earlier is accepted. */
 export const EDGE_FIRST_CALL = '2026-11-30';
-const VARIANTS = ['market', 'board', 'voters'] as const;
+// v1: market, board, voters; edge-v2: market, model
+const VARIANTS = ['market', 'board', 'voters', 'model'] as const;
 const HORIZONS = ['3', '6'] as const;
 
 export interface EdgeCallRow { analysis_type: string; bank: 'FED' | 'ECB'; data_hash: string; result: Record<string, unknown> }

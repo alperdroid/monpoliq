@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { bankEdge, monthEndCall, callMonths, scoreRecorded, EDGE_MODEL, type BankEdge, type EdgeRates, type EdgeCallRecord, type RecordedOutcome } from '@/lib/edge-horizon';
+import { bankEdge, monthEndCall, callMonths, scoreRecorded, EDGE_MODEL, type BankEdge, type EdgeRates, type EdgeCallRecord, type RecordedOutcome, type Horizon } from '@/lib/edge-horizon';
+import { edgeV2, monthEndCallV2, EDGE_V2, type V2View } from '@/lib/edge-v2';
 import { useMarketHistory, type MarketHistory } from '@/lib/api/market-history';
 import { fetchRecordedCalls, canRecordCalls, recordCalls } from '@/lib/api/edge-calls';
 import type { Item } from '@/lib/edge-signals';
@@ -31,6 +32,13 @@ export function votersHistoryMissing(items: Item[]): string | null {
   return missing.length ? `${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not loaded yet` : null;
 }
 
+export interface EdgeData {
+  /** The frozen edge-v1 (market benchmark and its record). */
+  v1: Record<'FED' | 'ECB', BankEdge>;
+  /** edge-v2, the model shown: the best of every variant tested (src/lib/edge-v2.ts). */
+  v2: Record<'FED' | 'ECB', Record<Horizon, V2View>>;
+}
+
 /** Both banks' 3- and 6-month edge signals, computed once per data load. */
 export function useEdgeHorizon(items: Item[] | undefined) {
   const market = useMarketHistory();
@@ -39,7 +47,10 @@ export function useEdgeHorizon(items: Item[] | undefined) {
   const q = useQuery({
     queryKey: ['edge-horizon', items?.length ?? 0, items?.[0]?.item_date ?? '', rates ? rates.fed['6M'].length + rates.fed['3M'].length + rates.ecb.EUR6M.length : 0, today],
     enabled: !!items?.length && !!rates,
-    queryFn: (): Record<'FED' | 'ECB', BankEdge> => ({ FED: bankEdge(items!, 'FED', rates!, today), ECB: bankEdge(items!, 'ECB', rates!, today) }),
+    queryFn: (): EdgeData => {
+      const v1 = { FED: bankEdge(items!, 'FED', rates!, today), ECB: bankEdge(items!, 'ECB', rates!, today) };
+      return { v1, v2: edgeV2(items!, rates!, today, v1) };
+    },
     staleTime: Infinity,
   });
   // calls are recorded only from the backend's series (FRED / ECB Data Portal), not the browser's fallback reads
@@ -49,9 +60,12 @@ export function useEdgeHorizon(items: Item[] | undefined) {
 }
 
 export interface RecordedView {
+  /** edge-v1's stored calls (market, Board median, voters' median) and how they scored. */
   calls: EdgeCallRecord[];
   outcomes: RecordedOutcome[];
-  /** Month ends not stored yet, per bank. */
+  /** edge-v2's stored calls (market and model) and how they scored. */
+  v2: { calls: EdgeCallRecord[]; outcomes: RecordedOutcome[] };
+  /** Month ends not stored yet for either version, per bank. */
   missing: { bank: 'FED' | 'ECB'; asOf: string }[];
   /** Why recording is waiting, if it is. */
   waiting: string | null;
@@ -63,8 +77,11 @@ function useRecordedEdgeCalls(items: Item[] | undefined, rates: EdgeRates | null
   const qc = useQueryClient();
   const stored = useQuery({ queryKey: ['edge-calls'], queryFn: fetchRecordedCalls, staleTime: 1000 * 60 * 10 });
   const calls = (stored.data ?? []).filter(c => c.version === EDGE_MODEL.version);
-  const have = new Set(calls.map(c => `${c.bank}:${c.asOf}`));
-  const missing = callMonths(today).flatMap(asOf => (['FED', 'ECB'] as const).filter(b => !have.has(`${b}:${asOf}`)).map(bank => ({ bank, asOf })));
+  const callsV2 = (stored.data ?? []).filter(c => c.version === EDGE_V2.version);
+  const have = new Set(calls.map(c => `${c.bank}:${c.asOf}`)), haveV2 = new Set(callsV2.map(c => `${c.bank}:${c.asOf}`));
+  // v2 is recorded from the same month end as v1 (EDGE_V2.firstCall = EDGE_MODEL.firstCall)
+  const missing = callMonths(today).flatMap(asOf => (['FED', 'ECB'] as const)
+    .filter(b => !have.has(`${b}:${asOf}`) || !haveV2.has(`${b}:${asOf}`)).map(bank => ({ bank, asOf })));
   const admin = useQuery({ queryKey: ['edge-can-record'], queryFn: canRecordCalls, enabled: stored.isSuccess && missing.length > 0, staleTime: Infinity });
   const historyMissing = items?.length ? votersHistoryMissing(items) : 'communications not loaded';
   const historyReady = !historyMissing;
@@ -78,7 +95,14 @@ function useRecordedEdgeCalls(items: Item[] | undefined, rates: EdgeRates | null
     const run = async () => {
       todo.forEach(m => tried.current.add(`${m.bank}:${m.asOf}`));
       try {
-        const out = await recordCalls(todo.map(m => monthEndCall(items, m.bank, rates, m.asOf)));
+        const records = todo.flatMap(m => {
+          const v1 = monthEndCall(items, m.bank, rates, m.asOf);
+          return [
+            ...(have.has(`${m.bank}:${m.asOf}`) ? [] : [v1]),
+            ...(haveV2.has(`${m.bank}:${m.asOf}`) ? [] : [monthEndCallV2(items, m.bank, rates, m.asOf, v1)]),
+          ];
+        });
+        const out = await recordCalls(records);
         setError(out.refused.length ? out.refused.map(r => `${r.call}: ${r.error}`).join('; ') : null);
       } catch (e) {
         setError(String((e as Error).message || e));
@@ -92,6 +116,7 @@ function useRecordedEdgeCalls(items: Item[] | undefined, rates: EdgeRates | null
   return {
     calls,
     outcomes: scoreRecorded(calls, today),
+    v2: { calls: callsV2, outcomes: scoreRecorded(callsV2, today) },
     missing,
     waiting: !missing.length ? null
       : historyMissing ? historyMissing

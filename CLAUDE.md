@@ -109,7 +109,17 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   for an edge-v2 (Dec 2026, rule fixed in advance: beat v1 in both periods on Brier and bp in 3 of 4 bank-horizon pairs,
   worse overall in none; market and economic signals only, owner's preference: no forecasts such as FOMC dots or dealer
   surveys): one horizon-matched spread; level + slope; ordered logit (2 of 4, the nearest miss); Fed+ECB pooled (ECB much
-  better, Fed worse); the Empirical corner's rule gap (worse everywhere). None adopted. Shown on
+  better, Fed worse); the Empirical corner's rule gap (worse everywhere). None passed that rule.
+  edge-v2 (src/lib/edge-v2.ts, Dec 2026, owner: "the best model out of all tests"): per bank, horizon and measure the best
+  of all those variants on the 2019–26 walk-forward (V2_SPEC): Fed 3m = v1 unchanged; Fed 6m odds = ordered logit
+  (src/lib/ordered-logit.ts, Newton) on the shared tenors pooled with the ECB, size = the 6-month spread + Board tone;
+  ECB 3m/6m = ordered logit and ridge on the shared tenors + Board tone, pooled with the Fed (on its own the ECB had never
+  seen a hike before Jul 2022). Brier v1 → v2: Fed 6m 0.672 → 0.623 (worse than the market after 2023), ECB 3m 0.334 →
+  0.195, ECB 6m 0.628 → 0.352; bp: Fed 6m 75 → 72, ECB 33 → 20 and 61 → 39. Picked from ~16 on the same history, so part
+  of it is luck. v2 is the model shown (EdgeHorizonPanel: market vs model; useEdgeHorizon returns { v1, v2 }); v1 stays
+  frozen and both are recorded each month end ('edge-v2:<asOf>' holds market + model; monthEndCallV2). FROZEN as edge-v2
+  (src/test/edge-v2-frozen.test.ts): a change is edge-v3. mediansAt() is memoised per items list (v1, v2 and recording
+  read every month end; ~17ms each). Shown on
   Edge Signals and on Predictions ("where we claim an edge"): at the next meeting the market is the better guide.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
   the blackout, marginal statement tone and FOMC dissents, press-conference prepared vs Q&A (with minutes/accounts vs
