@@ -41,6 +41,7 @@ import {
   fedTestimonyUrl, parseFedTestimonyPage, parseFedTestimonyFeed, testimonySpeaker, FED_TESTIMONY_FEED,
   fomcMeetingDocs, isFomcStatementText, minutesReleaseDates, minutesReleaseFallback, minutesMeetingDate,
 } from '../_shared/fed-history.ts';
+import { speechTwins, twinKey } from '../_shared/speech-twins.ts';
 import { bisArchiveTargets, REGIONAL_FED_TARGETS, feedLinks, speechLinks, linkDate, dateRange, type ProbeTarget } from '../_shared/source-probe.ts';
 import {
   REMARK_SOURCES, GDELT_WINDOW_DAYS, remarkSurname, verifyArticle, gdeltUrl, parseGdelt, rankCandidates, daysBetween,
@@ -1292,7 +1293,7 @@ async function runSEPDeltaScoring(sbUrl: string, sbKey: string, apiKey: string):
 async function loadExistingItems(bank: string, sbUrl: string, sbKey: string): Promise<Set<string>> {
   try {
     const resp = await fetch(
-      `${sbUrl}/rest/v1/sentiment_items?select=title,item_date,net_score,source&bank=eq.${bank}&is_statistical=eq.false&limit=1000`,
+      `${sbUrl}/rest/v1/sentiment_items?select=title,item_date,net_score,source&bank=eq.${bank}&is_statistical=eq.false&order=item_date.desc&limit=1000`,
       { headers: { 'Authorization': `Bearer ${sbKey}`, 'apikey': sbKey } }
     );
     if (!resp.ok) return new Set();
@@ -1311,8 +1312,16 @@ async function loadExistingItems(bank: string, sbUrl: string, sbKey: string): Pr
         if (isPolicyDoc && Math.abs(Number(d.net_score) || 0) < 0.001) return false;
         return true;
       })
-      .map((d: any) => `${d.title}|${d.item_date}`));
+      // the row's own key, and its speech key: the same speech from another source on the same day is stored already
+      .flatMap((d: any) => { const k = twinKey(d.title || '', d.item_date); return k ? [`${d.title}|${d.item_date}`, k] : [`${d.title}|${d.item_date}`]; }));
   } catch { return new Set(); }
+}
+
+/** Stored already: the same title and date, or the same speech from another source that day (_shared/speech-twins.ts). */
+function isStored(existing: Set<string>, title: string, date: string): boolean {
+  if (existing.has(`${title}|${date}`)) return true;
+  const k = twinKey(title, date);
+  return !!k && existing.has(k);
 }
 
 // ── Cross-source duplicate pruning in the DB ─────────────────────────────────
@@ -1368,6 +1377,25 @@ async function pruneDuplicateComms(bank: string, sbUrl: string, sbKey: string): 
       keep.set(k, win);
       drop.push(win.id === prev.id ? r.id : prev.id);
     }
+    // Speech twins over the bank's whole history (_shared/speech-twins.ts): one speech from two sources (a Reserve Bank's
+    // site and BIS; a Board speech also published as testimony), or the same text delivered again within days. The pass
+    // above keys by URL and never groups them, so the index counted them twice. A failed page leaves the rest unread:
+    // a twin is dropped only when the copy kept was read too.
+    const all: DbRow[] = [];
+    for (let off = 0; off < 20000; off += 1000) {
+      const r2 = await fetch(
+        `${sbUrl}/rest/v1/sentiment_items?select=id,bank,source,item_date,title,url,net_score,word_count&bank=eq.${bank}&is_statistical=eq.false&order=item_date.desc,id.desc&limit=1000&offset=${off}`,
+        { headers: hd },
+      );
+      if (!r2.ok) break;
+      const page: DbRow[] = await r2.json();
+      all.push(...page);
+      if (page.length < 1000) break;
+    }
+    const dropped = new Set(drop);
+    const twins = speechTwins(all.filter(r => !dropped.has(r.id)));
+    drop.push(...twins);
+    if (twins.length) console.log(`${bank}: ${twins.length} speech twins (one speech stored twice)`);
     for (let i = 0; i < drop.length; i += 50) {
       const ids = drop.slice(i, i + 50).map(id => `"${id}"`).join(',');
       await fetch(`${sbUrl}/rest/v1/sentiment_items?id=in.(${ids})`, { method: 'DELETE', headers: hd });
@@ -3010,7 +3038,7 @@ async function fetchFedSiteSpeeches(existing: Set<string>, cutoffDate: string, p
         await skip(c.url, 'unreadable'); continue;
       }
       const title = speechTitle(speaker, pTitle);
-      if (existing.has(`${title}|${date}`)) { rows.push({ bank: src.bank, url: c.url, speaker, title, date, result: 'already stored' }); continue; }
+      if (isStored(existing, title, date)) { rows.push({ bank: src.bank, url: c.url, speaker, title, date, result: 'already stored' }); continue; }
       const words = text.split(/\s+/).length;
       rows.push({ bank: src.bank, url: c.url, speaker, title, date, words, result: report ? 'would import' : 'import' });
       items.push({ title, text, date, url: c.url, source: FED_SITE_SOURCE, bank: 'FED' });
@@ -3110,7 +3138,7 @@ async function fetchBisMemberSpeeches(bank: string, existing: Set<string>, cutof
         if (english.some(e => sameTitle(e.title, m.title) && daysBetween(e.date, date) <= 7)) continue;
       }
       const title = monpoliqTitle(m);
-      if (existing.has(`${title}|${date}`)) continue;
+      if (isStored(existing, title, date)) continue;
       let text = await fetchPageText(m.url);
       if (text.split(/\s+/).length < 300 && m.pdf) text = await fetchPageText(m.pdf);
       if (!isReadableProse(text, 150)) { console.log('BIS: unreadable text, skipped', m.url); continue; }
@@ -3750,7 +3778,7 @@ Deno.serve(async (req) => {
         }
       }
       const fedSurveyKeys = new Set(fedSurveys.map(c => `${c.title}|${c.date}`));
-      const newComms = allRawComms.filter(c => !existing.has(`${c.title}|${c.date}`) && !fedSurveyKeys.has(`${c.title}|${c.date}`));
+      const newComms = allRawComms.filter(c => !isStored(existing, c.title, c.date) && !fedSurveyKeys.has(`${c.title}|${c.date}`));
       console.log('FED: ' + allRawComms.length + ' total comms, ' + newComms.length + ' NEW to score');
 
       // Layer 1 — drop administrative/operational noise before the NLP pass
@@ -3925,7 +3953,7 @@ Deno.serve(async (req) => {
         }
       }
 
-      const newComms = actualComms.filter(c => !existing.has(`${c.title}|${c.date}`));
+      const newComms = actualComms.filter(c => !isStored(existing, c.title, c.date));
       console.log('ECB: ' + actualComms.length + ' actual comms, ' + newComms.length + ' NEW to score with AI');
 
       // Layer 1 — drop administrative/operational noise before the NLP pass

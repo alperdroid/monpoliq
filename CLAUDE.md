@@ -273,6 +273,14 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   his speeches only when the Bundesbank has no English copy (German-only there, English on BIS; sameTitle()).
   German-only items without an English version stay out: the frozen scorer is English-only. Admin check for
   stored rows: bundesbank-check.
+- Speech twins (_shared/speech-twins.ts, Dec 2026): one speech stored twice is one speech. Same bank, speaker (surname
+  from "Name: Title" or "Surname, Title") and title (case, punctuation ignored), and the same date (a Reserve Bank's site
+  and BIS; a Board speech also published as testimony) or at most 3 days apart with lengths within 10% (the same text
+  delivered again). pruneDuplicateComms drops them over the whole history on each scrape (its URL pass never grouped
+  them: the index counted Williams's "The Economic Mixdown" twice), and every feed checks isStored (title|date or twinKey)
+  before importing. Same title with a clearly different length stays two speeches (Lane 23 and 24 Sept 2026). Kept: a
+  scored copy; on the same date the more binding document, then the longer text (the bank's own copy); else the first
+  delivery. Dec 2026: 8 of 4,303 rows (Williams from BIS twice, Bowman 2024, Brainard 2017, Evans 2019, ...).
 - Only rate-setters count. ECB: Governing Council (Executive Board + euro-area NCB governors). FED: Board +
   regional presidents in a year their bank votes (fomcVoterBanks(): New York always, others by the fixed
   rotation, judged by the speech date; applies to BIS and Fed-site speeches).
@@ -308,3 +316,4 @@ deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts      
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
 deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (13/13)
 deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (23/23)
+deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts       (16/16)
