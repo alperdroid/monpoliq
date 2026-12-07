@@ -10,6 +10,9 @@
 // Where they disagree is the signal to watch; the record of who was right when they did is kept.
 // Judged walk-forward: every meeting from 2018 (2017 is the first year to learn from) is predicted by a
 // model fitted only on the meetings before it, so the reported score is what it would have said at the time.
+// Tried Dec 2026, not adopted: the owner's inflation study's 3-month forecast change (bondpredictor, real-time median of 16
+// models) added to the market measure: Brier 0.278 → 0.238, t −2.08, but all in 2023 and with the wrong sign (a forecast of
+// falling inflation raised the odds of a hike: the banks kept hiking past the peak); a plain AR forecast does as well.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { publishedIndex } from '@/lib/scoring-weights';

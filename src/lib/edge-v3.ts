@@ -6,6 +6,10 @@
 // odds unchanged (that fit has no Board tone), 72.0 → 71.0bp; ECB 3m 0.195 → 0.180, 19.8bp; ECB 6m 0.352 → 0.345,
 // 39.2 → 38.9bp. Better in 6 of 7 measures, −3.3% of v2's loss over all, t −1.49, better in 57 of 92 months: consistent,
 // not significant. Recorded beside v1 and v2. FROZEN (src/test/edge-v3-frozen.test.ts): a change is edge-v4.
+// Tried as additions to v3 and not adopted (Dec 2026; rule: better in 2019–22 and 2023–26, Newey–West t < −2): the owner's
+// inflation study (bondpredictor; real-time median of 16 models, made at each month end with CPI/HICP up to the month before;
+// horizon-matched 3m/6m): forecast − latest y/y and forecast − 2, for the bank's own economy. 0 passes in 16 (bank × horizon ×
+// odds/size × signal); best Fed 3m odds 0.334 → 0.312, t −1.63, better in 2023–26 only. The curve already prices it.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { boardMedian, monthEndCall, type Bank, type BankEdge, type EdgeCallRecord, type EdgeRates, type Horizon, type Median } from '@/lib/edge-horizon';

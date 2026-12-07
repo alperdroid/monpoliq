@@ -131,6 +131,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   0.343 → 0.334, ECB 3m 0.195 → 0.180, ECB 6m 0.352 → 0.345; bp Fed 3m 32.7 → 31.3, Fed 6m 72 → 71, ECB 6m 39.2 → 38.9.
   v3 is the model shown (useEdgeHorizon returns { v1, v2, v3, board3 }; the panel's Board tone is v3's); v1, v2 and v3 are all
   recorded each month end ('edge-v3:<asOf>', monthEndCallV3). FROZEN (src/test/edge-v3-frozen.test.ts): a change is edge-v4.
+  Tried as additions to v3 and not adopted (Dec 2026, same rule): the owner's inflation study's forecasts (bondpredictor,
+  real-time median of 16 models, horizon-matched; forecast − latest y/y, forecast − 2): 0 passes in 16, best Fed 3m odds
+  0.334 → 0.312, t −1.63, 2023–26 only. Live use would also need that study's monthly forecasts as a feed.
   swingVoterMap finds each communication's speaker once and the roster's word patterns are compiled once (identical results;
   the edge history went from ~4.5s to ~0.8s per version in the browser). Shown on
   Edge Signals and on Predictions ("where we claim an edge"): at the next meeting the market is the better guide.
@@ -206,7 +209,13 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   the two disagree is flagged, with the record of who was right (disagreements()). Tested Nov 2026: our model 0.35 Brier,
   market-implied 0.28, no change 0.67; words add nothing to the market; the words index's own settings and inflation
   breakevens (5y/10y/5y5y, Cleveland Fed) add no predictive power; for the ECB our model is about as good as the market
-  measure. Our model needs the data part's history (backfill-fred, backfill-eurostat below). The AI pivot-probability and
+  measure. Tested Dec 2026 (rule: better in 2018–22 and 2023–26, t < −2): the index without macro-adjacent speeches,
+  our model 0.345 → 0.334, t −1.99, better in both periods and for both banks (80 of 143 meetings), index today Fed
+  0.285 → 0.323, ECB 0.213 → 0.227: not applied, the published index is the owner's call. The owner's inflation study
+  (bondpredictor, real-time median of 16 models, 3 months ahead): forecast change (forecast − latest y/y) and forecast − 2
+  add nothing to our model; the change added to the market measure gave 0.278 → 0.238, t −2.08, but all of it in 2023
+  (0.76 → 0.42; 2018–22 0.175 → 0.174) with the wrong sign (forecast falling inflation → hike: the banks kept hiking
+  past the peak), and a plain AR forecast does as well: not adopted. Our model needs the data part's history (backfill-fred, backfill-eurostat below). The AI pivot-probability and
   multi-horizon panels (and their functions) were removed Dec 2026 at the owner's request because their stored record lost
   to market pricing (Mar–Nov 2026: next-meeting Brier Fed 0.38 vs 0.33, ECB 0.61 vs 0.50; 1–3 month direction right 12
   and 6 of 31 against the market's 31 and 28; pivot Brier Fed 0.28 vs 0.14, ECB 0.40 vs 0.21).
