@@ -254,6 +254,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the policy anchor and the rate facts in the
   predictions prompt (currentPolicyRate()). Predictions, alerts and the Dashboard all read publishedIndex().
+  The scrape stores the same numbers in sentiment_scores (storeIndex in sentiment-analysis: score_1 = communications
+  only, score_2 = the headline; read by the counterfactual and policy-copilot prompts) from the index window only
+  (loadIndexItems: 120 days, newest first, paged). The old read took 1000 rows in no order, so with the backfilled
+  history (FED ~5,000 rows) the stored score was off (Dec 2026: FED 0.272 vs 0.313, ECB 0.178 vs 0.249).
   Decisions from 2017 to Jan 2025 are in DECISION_HISTORY (meeting-schedule.ts, checked against the stored
   statements); POLICY_CALENDAR = history + calendar feeds the browser anchor at past dates and the fitted model, and
   policyRateOn() must add up to the backend's currentPolicyRate() (test). Pages that list meetings keep CENTRAL_BANK_MEETINGS.

@@ -7,7 +7,7 @@
 // FOMC & ECB press conference transcripts now scraped and analyzed.
 // Aggregation: dynamic time-decay × contextual document tier × surprise-weighted stats.
 
-import { weightedAggregate, blendedAggregate, documentTier, MEETINGS_2026 } from '../_shared/scoring-weights.ts';
+import { weightedAggregate, documentTier, MEETINGS_2026, commsWindow, publishedIndex, COMMS_WINDOW_DAYS } from '../_shared/scoring-weights.ts';
 import { applyTrendSurprise, type SeriesPoint } from '../_shared/consensus-surprise.ts';
 import { partitionForScoring } from '../_shared/relevance-filter.ts';
 import { applySpeakerCalibration, calibrateItem, baselinesFrom, rawScoreOf, pageStart, nextOffsetAfter } from '../_shared/speaker-calibration.ts';
@@ -1528,23 +1528,63 @@ async function loadSeriesHistory(bank: string, sbUrl: string, sbKey: string): Pr
   } catch { return []; }
 }
 
-async function loadAllItemsForAggregation(bank: string, sbUrl: string, sbKey: string): Promise<It[]> {
+/** Days of rows the published index needs: communications 45 days, binding documents since the last meeting
+ *  (under 8 weeks), data 60 days; read with a margin. */
+const INDEX_READ_DAYS = 120;
+/**
+ * The rows the published index reads, newest first and paged (PostgREST returns at most 1000 rows per call). The old
+ * read took 1000 rows in no order; after the history backfills a bank has thousands (FED 5,016 in Dec 2026), so the
+ * stored score could come from old rows. Null when a page cannot be read: then nothing is stored.
+ */
+async function loadIndexItems(bank: string, sbUrl: string, sbKey: string): Promise<It[] | null> {
+  const since = new Date(Date.now() - INDEX_READ_DAYS * 86400000).toISOString().slice(0, 10);
+  const PAGE = 1000, rows: any[] = [];
   try {
-    const resp = await fetch(
-      `${sbUrl}/rest/v1/sentiment_items?select=bank,source,item_date,title,url,is_statistical,hawk_pts,dove_pts,net_score,label,word_count,reasons,stat_metric,stat_value,stat_weight,relevance:policy_dimensions->>relevance&bank=eq.${bank}&limit=1000`,
-      { headers: { 'Authorization': `Bearer ${sbKey}`, 'apikey': sbKey } }
-    );
-    if (!resp.ok) return [];
-    const data = await resp.json();
-    return (data || []).map((d: any) => ({
-      bank: d.bank, source: d.source, item_date: d.item_date, title: d.title,
-      url: d.url || '', is_statistical: d.is_statistical,
-      hawk_pts: d.hawk_pts || 0, dove_pts: d.dove_pts || 0, net_score: Number(d.net_score) || 0,
-      label: d.label || 'neutral', word_count: d.word_count || 0, reasons: d.reasons || [],
-      stat_metric: d.stat_metric, stat_value: d.stat_value != null ? Number(d.stat_value) : null, stat_weight: Number(d.stat_weight) || 0,
-      relevance: d.relevance ?? null,
-    } as It));
-  } catch { return []; }
+    for (let offset = 0; offset < 20 * PAGE; offset += PAGE) {
+      const resp = await fetch(
+        `${sbUrl}/rest/v1/sentiment_items?select=bank,source,item_date,title,url,is_statistical,hawk_pts,dove_pts,net_score,label,word_count,reasons,stat_metric,stat_value,stat_weight,relevance:policy_dimensions->>relevance&bank=eq.${bank}&item_date=gte.${since}&order=item_date.desc,id.desc&limit=${PAGE}&offset=${offset}`,
+        { headers: { 'Authorization': `Bearer ${sbKey}`, 'apikey': sbKey } }
+      );
+      if (!resp.ok) { console.error(`${bank} index rows: HTTP ${resp.status}`); return null; }
+      const page = await resp.json();
+      if (!Array.isArray(page)) return null;
+      rows.push(...page);
+      if (page.length < PAGE) break;
+    }
+  } catch (e) { console.error(`${bank} index rows:`, e); return null; }
+  return rows.map((d: any) => ({
+    bank: d.bank, source: d.source, item_date: d.item_date, title: d.title,
+    url: d.url || '', is_statistical: d.is_statistical,
+    hawk_pts: d.hawk_pts || 0, dove_pts: d.dove_pts || 0, net_score: Number(d.net_score) || 0,
+    label: d.label || 'neutral', word_count: d.word_count || 0, reasons: d.reasons || [],
+    stat_metric: d.stat_metric, stat_value: d.stat_value != null ? Number(d.stat_value) : null, stat_weight: Number(d.stat_weight) || 0,
+    relevance: d.relevance ?? null,
+  } as It));
+}
+
+/**
+ * Store the bank's published index in sentiment_scores, the same numbers as the Dashboard: score_1 = communications only
+ * (45-day window), score_2 = the headline (publishedIndex: communications, data and the policy anchor). Read by the
+ * counterfactual and policy-copilot prompts. Stores nothing when the rows cannot be read.
+ */
+async function storeIndex(bank: 'FED' | 'ECB', sbUrl: string, sbKey: string, hd: Record<string, string>) {
+  const items = await loadIndexItems(bank, sbUrl, sbKey);
+  if (!items) { console.error(bank + ' index: rows could not be read; sentiment_scores left as it was'); return null; }
+  const s1 = ag(commsWindow(items, bank, COMMS_WINDOW_DAYS), bank);
+  const s2 = publishedIndex(items, bank);
+  console.log(bank + ' layer4: alpha=' + s2.alpha + ' text=' + s2.text.avg + ' stats=' + s2.stats.avg + ' blended=' + s2.avg);
+  const resp = await fetch(sbUrl + '/rest/v1/sentiment_scores?on_conflict=bank', {
+    method: 'POST', headers: { ...hd, 'Prefer': 'resolution=merge-duplicates' },
+    body: JSON.stringify([{
+      bank,
+      score_1_avg: s1.avg, score_1_count: s1.n, score_1_label: s1.sentiment, score_1_dist: s1.dist,
+      score_2_avg: s2.avg, score_2_count: s2.n, score_2_label: s2.sentiment, score_2_dist: s2.dist,
+      fetched_at: new Date().toISOString(),
+    }]),
+  });
+  if (!resp.ok) console.error(bank + ' sentiment_scores: HTTP ' + resp.status + ' ' + await resp.text().catch(() => ''));
+  console.log(bank + ': ' + items.length + ' rows in the index window (comms: ' + s1.n + ', total: ' + s2.n + ')');
+  return { items, score_1: s1, score_2: s2 };
 }
 
 // ── FRED (Fed Funds EXCLUDED — it's the target variable, not a predictor) ──
@@ -3784,22 +3824,8 @@ Deno.serve(async (req) => {
       }
       await pruneDuplicateComms('FED', sbUrl, sbKey);
       await rescoreZeroPolicyDocs('FED', sbUrl, sbKey, aiKey);
-      const allFedItems = await loadAllItemsForAggregation('FED', sbUrl, sbKey);
-      // Layer 4 — α·S_text + (1−α)·S_stats
-      const s1 = ag(allFedItems.filter(i => !i.is_statistical), 'FED');
-      const s2 = blendedAggregate(allFedItems, 'FED');
-      console.log('FED layer4: alpha=' + s2.alpha + ' text=' + s2.text.avg + ' stats=' + s2.stats.avg + ' blended=' + s2.avg);
-      await fetch(sbUrl + '/rest/v1/sentiment_scores?on_conflict=bank', {
-        method: 'POST', headers: { ...persistHd, 'Prefer': 'resolution=merge-duplicates' },
-        body: JSON.stringify([{
-          bank: 'FED',
-          score_1_avg: s1.avg, score_1_count: s1.n, score_1_label: s1.sentiment, score_1_dist: s1.dist,
-          score_2_avg: s2.avg, score_2_count: s2.n, score_2_label: s2.sentiment, score_2_dist: s2.dist,
-          fetched_at: new Date().toISOString(),
-        }]),
-      });
-      result.fed = { items: allFedItems, score_1: s1, score_2: s2 };
-      console.log('Fed: ' + allFedItems.length + ' items (comms: ' + s1.n + ', total: ' + s2.n + ')');
+      const fedIndex = await storeIndex('FED', sbUrl, sbKey, persistHd);
+      if (fedIndex) result.fed = fedIndex;
     }
 
     if (bank === 'both' || bank === 'ECB') {
@@ -3979,22 +4005,8 @@ Deno.serve(async (req) => {
       }
       await pruneDuplicateComms('ECB', sbUrl, sbKey);
       await rescoreZeroPolicyDocs('ECB', sbUrl, sbKey, aiKey);
-      const allEcbItems = await loadAllItemsForAggregation('ECB', sbUrl, sbKey);
-      // Layer 4 — α·S_text + (1−α)·S_stats
-      const s1 = ag(allEcbItems.filter(i => !i.is_statistical), 'ECB');
-      const s2 = blendedAggregate(allEcbItems, 'ECB');
-      console.log('ECB layer4: alpha=' + s2.alpha + ' text=' + s2.text.avg + ' stats=' + s2.stats.avg + ' blended=' + s2.avg);
-      await fetch(sbUrl + '/rest/v1/sentiment_scores?on_conflict=bank', {
-        method: 'POST', headers: { ...persistHd, 'Prefer': 'resolution=merge-duplicates' },
-        body: JSON.stringify([{
-          bank: 'ECB',
-          score_1_avg: s1.avg, score_1_count: s1.n, score_1_label: s1.sentiment, score_1_dist: s1.dist,
-          score_2_avg: s2.avg, score_2_count: s2.n, score_2_label: s2.sentiment, score_2_dist: s2.dist,
-          fetched_at: new Date().toISOString(),
-        }]),
-      });
-      result.ecb = { items: allEcbItems, score_1: s1, score_2: s2 };
-      console.log('ECB: ' + allEcbItems.length + ' items (comms: ' + s1.n + ', total: ' + s2.n + ')');
+      const ecbIndex = await storeIndex('ECB', sbUrl, sbKey, persistHd);
+      if (ecbIndex) result.ecb = ecbIndex;
     }
 
     // Run SEP delta scoring (compare projections between meetings)
