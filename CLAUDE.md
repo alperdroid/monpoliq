@@ -119,7 +119,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   of it is luck. v2 is the model shown (EdgeHorizonPanel: market vs model; useEdgeHorizon returns { v1, v2 }); v1 stays
   frozen and both are recorded each month end ('edge-v2:<asOf>' holds market + model; monthEndCallV2). FROZEN as edge-v2
   (src/test/edge-v2-frozen.test.ts): a change is edge-v3. mediansAt() is memoised per items list (v1, v2 and recording
-  read every month end; ~17ms each). Shown on
+  read every month end; ~17ms each). Tried as additions to v2 and not adopted (Dec 2026): inflation expectations (US 5y and
+  5y5y breakevens, Michigan 1y, Cleveland Fed 1y; EC consumer price expectations EA21; level and 3-month change): gains at
+  best within chance (t −0.3 to −0.8), the curve already prices them; no free euro inflation-swap series. Shown on
   Edge Signals and on Predictions ("where we claim an edge"): at the next meeting the market is the better guide.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
   the blackout, marginal statement tone and FOMC dissents, press-conference prepared vs Q&A (with minutes/accounts vs

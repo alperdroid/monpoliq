@@ -15,6 +15,11 @@
 // the ECB: on its own history it had never seen a hike before July 2022. Picked from ~16 candidates on the same
 // history, so some of the gain is luck: v2's month-end calls are recorded like v1's, and v1 stays frozen beside it.
 // FROZEN as edge-v2 (src/test/edge-v2-frozen.test.ts pins it): a change is edge-v3.
+// Tried as additions and not adopted (Dec 2026): inflation expectations, each as published by the month end, as a level
+// and as a 3-month change: US 5y and 5y5y breakevens, Michigan 1y (a month late on FRED), Cleveland Fed 1y; euro area:
+// the European Commission's consumer price expectations (EA21). Most made v2 worse; the few small gains (best: Fed 6m odds
+// 0.622 → 0.607 with the 5y5y change) were within chance (Newey–West t −0.3 to −0.8; better in 36, worse in 40 months).
+// The curve already prices expected inflation. No free euro-area inflation-swap series exists to try.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { ridge, boardMedian, offFloor, addMonths, monthEnds, marketInputs, HISTORY_START, SCORED_FROM, monthEndCall,
