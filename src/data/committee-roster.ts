@@ -167,10 +167,17 @@ export const currentMembers = (bank?: 'FED' | 'ECB', date = new Date().toISOStri
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const wordRe = new Map<string, RegExp>();
+const wordOf = (p: string) => {
+  let re = wordRe.get(p);
+  if (!re) { re = new RegExp(`(^|[^\\p{L}])${esc(p)}($|[^\\p{L}])`, 'u'); wordRe.set(p, re); }
+  return re;
+};
+
 /** Whole-word match of the member's patterns in a title ("Lane" matches "Philip Lane:", not "plane"). */
 export function mentions(m: RosterMember, title: string): boolean {
   const t = (title || '').toLowerCase();
-  return m.patterns.some(p => new RegExp(`(^|[^\\p{L}])${esc(p)}($|[^\\p{L}])`, 'u').test(t));
+  return m.patterns.some(p => wordOf(p).test(t));
 }
 
 /** The member a communication dated `date` belongs to: departed members only before they left. */

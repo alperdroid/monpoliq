@@ -125,8 +125,22 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   (Dec 2026, rule: better in both periods and Newey–West t < −2): Bauer–Swanson block, Gilchrist–Zakrajšek excess bond
   premium, vacancies/unemployed, trimmed-mean PCE, median CPI, NY Fed GSCPI, policy uncertainty US/Europe: 1 pass in 76
   (EPU Europe, ECB 6m odds; wrong sign, chance-level count): not adopted. Board tone from policy speeches only (macro-
-  adjacent out): −3.3% loss, t −1.49, 57 of 92 months better: not significant, left to the owner. Shown on
+  adjacent out): −3.3% loss, t −1.49, 57 of 92 months better: not significant; the owner adopted it as edge-v3.
+  edge-v3 (src/lib/edge-v3.ts, Dec 2026, owner's choice): v2's fits with the Board's tone from policyItems() (macro-adjacent
+  communications left out, e.g. Schnabel's "Made in Europe", which the frozen scorer read as dovish). Brier v2 → v3: Fed 3m
+  0.343 → 0.334, ECB 3m 0.195 → 0.180, ECB 6m 0.352 → 0.345; bp Fed 3m 32.7 → 31.3, Fed 6m 72 → 71, ECB 6m 39.2 → 38.9.
+  v3 is the model shown (useEdgeHorizon returns { v1, v2, v3, board3 }; the panel's Board tone is v3's); v1, v2 and v3 are all
+  recorded each month end ('edge-v3:<asOf>', monthEndCallV3). FROZEN (src/test/edge-v3-frozen.test.ts): a change is edge-v4.
+  swingVoterMap finds each communication's speaker once and the roster's word patterns are compiled once (identical results;
+  the edge history went from ~4.5s to ~0.8s per version in the browser). Shown on
   Edge Signals and on Predictions ("where we claim an edge"): at the next meeting the market is the better guide.
+- Tone shifts (Communications page; src/components/analytics/SpeechShifts.tsx, logic in src/lib/speech-shifts.ts; no AI;
+  Dec 2026 at the owner's request): replaced the Gemini "contradiction detector" (function deleted), which set a structural
+  speech against a monetary-policy one and wrote its own explanation. Computed from the frozen scores: monetary-policy speeches
+  only (not macro-adjacent/operational, and at least 25% of the scorer's sentences on policy stance or inflation: its audit's
+  dimension_n / n_sentences), each given to its member by the roster. Flags: a speech vs the member's previous one, or vs
+  colleagues' median in the 60 days before, beyond 3× the member's usual amount (median over their history; the bank's when
+  they have fewer than 5) and at least 0.25. Shows both documents, scores and the scorer's own top sentences.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
   the blackout, marginal statement tone and FOMC dissents, press-conference prepared vs Q&A (with minutes/accounts vs
   presser), reaction elasticity and data change since the previous release, all computed from frozen scores, the roster

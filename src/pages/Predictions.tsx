@@ -51,7 +51,7 @@ const Predictions = () => {
         <div>
           <h3 className="text-sm font-semibold">Where we claim an edge: the next 3 and 6 months</h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Our model (the yield curve with the Board&rsquo;s tone, fitted per bank and horizon in the way that predicted best) against market
+            Our model (the yield curve with the Board&rsquo;s tone from monetary-policy speeches, fitted per bank and horizon in the way that predicted best) against market
             pricing alone. Better than the market on the 2019–26 record at both horizons for both banks; picked from many tries, so each
             month&rsquo;s call is recorded and judged as its outcome comes in.
           </p>

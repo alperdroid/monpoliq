@@ -115,8 +115,10 @@ export interface LatestDissent { meeting: string; dissenters: string | null; pre
 export function swingVoterMap(items: Item[], bank: Bank, asOf: string, windowDays = 120, halfLife = 30, latestDissent?: LatestDissent | null): VoterMap {
   const from = addDays(asOf, -windowDays);
   const comms = items.filter(i => i.bank === bank && !i.is_statistical && scored(i) && i.item_date >= from && i.item_date <= asOf);
+  // each communication's speaker, found once (not once per voter)
+  const who = comms.map(i => speakerOf(i.title, bank, i.item_date));
   const voters: VoterStance[] = votersOf(bank, asOf).map(m => {
-    const own = comms.filter(i => speakerOf(i.title, bank, i.item_date) === m);
+    const own = comms.filter((_, k) => who[k] === m);
     let num = 0, den = 0;
     for (const i of own) { const w = 0.5 ** (daysBetween(i.item_date, asOf) / halfLife); num += w * i.net_score; den += w; }
     const surname = m.name.split(' ').slice(-1)[0];
