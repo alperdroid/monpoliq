@@ -15,9 +15,6 @@ verify_jwt = false
 [functions.policy-taxonomy]
 verify_jwt = false
 
-[functions.contradiction-detector]
-verify_jwt = false
-
 [functions.policy-copilot]
 verify_jwt = false
 

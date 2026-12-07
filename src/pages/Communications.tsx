@@ -10,7 +10,7 @@ import {
   type SentimentItem,
 } from '@/lib/api/sentiment';
 import { RefreshCw, ExternalLink, MessageSquare } from 'lucide-react';
-import { ContradictionFlags } from '@/components/analytics/ContradictionFlags';
+import { SpeechShifts } from '@/components/analytics/SpeechShifts';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { publishedIndex, type WeightableItem } from '@/lib/scoring-weights';
@@ -178,11 +178,11 @@ const Communications = () => {
         {showMore}
       </div>
 
-      {/* Contradiction Detector */}
+      {/* Tone shifts (computed from the frozen scores; replaced the AI contradiction detector, Dec 2026) */}
       <div className="rounded-xl border border-border bg-card p-4 shadow-sm space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 [&>*]:min-w-0">
-          <ContradictionFlags bank="FED" />
-          <ContradictionFlags bank="ECB" />
+          <SpeechShifts bank="FED" />
+          <SpeechShifts bank="ECB" />
         </div>
       </div>
     </div>
