@@ -121,7 +121,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   (src/test/edge-v2-frozen.test.ts): a change is edge-v3. mediansAt() is memoised per items list (v1, v2 and recording
   read every month end; ~17ms each). Tried as additions to v2 and not adopted (Dec 2026): inflation expectations (US 5y and
   5y5y breakevens, Michigan 1y, Cleveland Fed 1y; EC consumer price expectations EA21; level and 3-month change): gains at
-  best within chance (t −0.3 to −0.8), the curve already prices them; no free euro inflation-swap series. Shown on
+  best within chance (t −0.3 to −0.8), the curve already prices them; no free euro inflation-swap series. Also tried
+  (Dec 2026, rule: better in both periods and Newey–West t < −2): Bauer–Swanson block, Gilchrist–Zakrajšek excess bond
+  premium, vacancies/unemployed, trimmed-mean PCE, median CPI, NY Fed GSCPI, policy uncertainty US/Europe: 1 pass in 76
+  (EPU Europe, ECB 6m odds; wrong sign, chance-level count): not adopted. Board tone from policy speeches only (macro-
+  adjacent out): −3.3% loss, t −1.49, 57 of 92 months better: not significant, left to the owner. Shown on
   Edge Signals and on Predictions ("where we claim an edge"): at the next meeting the market is the better guide.
 - Edge Signals page (src/pages/EdgeSignals.tsx, logic in src/lib/edge-signals.ts): swing-voter map, last word before
   the blackout, marginal statement tone and FOMC dissents, press-conference prepared vs Q&A (with minutes/accounts vs

@@ -20,6 +20,14 @@
 // the European Commission's consumer price expectations (EA21). Most made v2 worse; the few small gains (best: Fed 6m odds
 // 0.622 → 0.607 with the 5y5y change) were within chance (Newey–West t −0.3 to −0.8; better in 36, worse in 40 months).
 // The curve already prices expected inflation. No free euro-area inflation-swap series exists to try.
+// Also tried (Dec 2026; adopt only if better in both 2019–22 and 2023–26 and Newey–West t < −2), each as published by the
+// month end: the Bauer–Swanson predictors of Fed surprises as a block (payrolls 12m, S&P 500 3m, 10y–3m slope 3m,
+// commodities 3m), the Gilchrist–Zakrajšek excess bond premium, vacancies per unemployed, trimmed-mean PCE, median CPI,
+// the NY Fed supply-chain index (both banks), policy uncertainty (US, Europe); level and 3-month change. One pass in 76
+// comparisons (European policy uncertainty, ECB 6m odds 0.352 → 0.328, t −2.45), about what chance gives, with the sign
+// the wrong way round (more uncertainty, more hikes: it stands in for the 2022 and 2026 inflation shocks): not adopted.
+// Board tone from policy speeches only (macro-adjacent left out): better in 6 of 7 measures, −3.3% of v2's loss over all
+// cells, t −1.49, better in 57 of 92 months: not significant; a definitional change for the owner to decide (edge-v3).
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { ridge, boardMedian, offFloor, addMonths, monthEnds, marketInputs, HISTORY_START, SCORED_FROM, monthEndCall,
