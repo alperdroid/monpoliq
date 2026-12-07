@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts
-import { speechParts, speechTwins, twinKey, sameSpeech, type TwinRow } from '../speech-twins.ts';
+import { speechParts, speechTwins, twinKey, bodyKey, sameSpeech, urlCopies, type TwinRow } from '../speech-twins.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -38,10 +38,28 @@ check('twinKey ignores case and punctuation, keeps the date',
   && twinKey('John C. Williams: The Economic Mixdown', '2026-11-24') !== twinKey('John C. Williams: The Economic Mixdown', '2026-11-23'));
 check('a missing length never makes a near-date twin', !sameSpeech({ ...b1, word_count: 0 }, b2));
 
+// a title without a speaker is a copy of the speaker's speech with that title that day (ECB, Lane, 25 Mar 2026)
+const named = row({ bank: 'ECB', source: 'ECB Press', title: 'Philip R. Lane: The outlook for the euro area economy', item_date: '2026-03-25', word_count: 7853 });
+const unnamed = row({ bank: 'ECB', source: 'ECB Press', title: 'The outlook for the euro area economy', item_date: '2026-03-25', word_count: 6534 });
+check('an unnamed copy the same day is dropped, the named one stays', JSON.stringify(speechTwins([unnamed, named])) === JSON.stringify([unnamed.id]));
+check('an unnamed title on another day is not a copy', speechTwins([named, { ...unnamed, item_date: '2026-03-26' }]).length === 0);
+check('bodyKey of the unnamed title matches the named one’s', bodyKey(unnamed.title, unnamed.item_date) === bodyKey(named.title, named.item_date));
+// one URL on two dates: FOMC minutes on the meeting day and on their release day
+const mUrl = 'https://www.federalreserve.gov/monetarypolicy/fomcminutes20261028.htm';
+const onMeeting = row({ source: 'FOMC Minutes', title: 'FOMC Minutes — 10/28/2026', item_date: '2026-10-28', url: mUrl, word_count: 6159 });
+const onRelease = row({ source: 'FOMC Minutes', title: 'FOMC Minutes — 10/28/2026', item_date: '2026-11-18', url: mUrl.replace('https://www.', 'http://'), word_count: 6159 });
+check('minutes stored twice keep the release date', JSON.stringify(urlCopies([onMeeting, onRelease])) === JSON.stringify([onMeeting.id]));
+const pageA = row({ title: 'Waller, Outlook', item_date: '2026-03-02', url: 'https://example.org/s1' }), pageB = { ...pageA, id: 'pb', item_date: '2026-03-04' };
+check('any other page stored on two dates keeps the first', JSON.stringify(urlCopies([pageB, pageA])) === JSON.stringify(['pb']));
+check('the same URL on one date is left to the scrape’s own pass', urlCopies([pageA, { ...pageA, id: 'pc' }]).length === 0);
+
 // the scrape uses it: the prune pass and every "already stored" check
 const src = await Deno.readTextFile(new URL('../../sentiment-analysis/index.ts', import.meta.url));
 const prune = src.slice(src.indexOf('async function pruneDuplicateComms'), src.indexOf('// ── Repair pass'));
 check('the prune pass drops speech twins over the whole history', /speechTwins\(/.test(prune) && /offset=\$\{off\}/.test(prune));
+check('the prune pass drops one URL stored on two dates', /urlCopies\(/.test(prune));
+const redate = src.slice(src.indexOf('async function redateFomcMinutes'), src.indexOf('async function restoreStatLevels'));
+check('redating deletes a meeting-day copy whose release-day row exists', /copy: onDay\.has/.test(redate) && /c\.copy\s*\n?\s*\? \{ method: 'DELETE'/.test(redate));
 check('every feed checks isStored (speech key) before importing', (src.match(/isStored\(existing, /g) ?? []).length === 4
   && (src.match(/const newComms = [^\n]*!isStored\(existing, c\.title, c\.date\)/g) ?? []).length === 2);
 

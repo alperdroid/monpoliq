@@ -226,7 +226,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - FOMC minutes are dated when released (about three weeks after the meeting), the title keeps the meeting date:
   minutesReleaseDates() reads the date the Fed's calendar pages state, else minutesReleaseFallback() (+21 days).
   The live scraper takes its meetings from MEETINGS_2026. Stored rows from before are moved by mode 'redate-fomc-minutes'
-  (admin; dry run unless apply). Pair minutes with their meeting by minutesMeetingDate() (URL/title), never by item_date.
+  (admin; dry run unless apply); a meeting-day row whose release-day copy is stored already is deleted instead (copies).
+  Dec 2026: 71 of 87 stored minutes (2017–2025) were still on the meeting day: run it once with apply. Pair minutes with their meeting by minutesMeetingDate() (URL/title), never by item_date.
 - Meeting pages (src/lib/meeting-links.ts): a meeting links the run-up (after the previous meeting, before the decision
   day) and the decision day's own releases, never what came after it; minutes/accounts belong to the next cycle.
 - Committee members (Committee/Speakers pages, speaker analytics) come from src/data/committee-roster.ts
@@ -280,7 +281,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   them: the index counted Williams's "The Economic Mixdown" twice), and every feed checks isStored (title|date or twinKey)
   before importing. Same title with a clearly different length stays two speeches (Lane 23 and 24 Sept 2026). Kept: a
   scored copy; on the same date the more binding document, then the longer text (the bank's own copy); else the first
-  delivery. Dec 2026: 8 of 4,303 rows (Williams from BIS twice, Bowman 2024, Brainard 2017, Evans 2019, ...).
+  delivery. Dec 2026: 8 of 4,303 rows (Williams from BIS twice, Bowman 2024, Brainard 2017, Evans 2019, ...). A title
+  without a speaker equal to a speaker's title the same day is a copy (ECB listed Lane's 25 Mar 2026 speech with and
+  without his name; bodyKey at import). urlCopies: one URL stored on two dates is one document; minutes keep the release
+  date, anything else the first date (Dec 2026: 8 FOMC minutes stored on the meeting day and again on release, counted
+  twice). A scan of all 4,303 rows by URL, title words, scorer counts and same speaker/day found nothing else.
 - Only rate-setters count. ECB: Governing Council (Executive Board + euro-area NCB governors). FED: Board +
   regional presidents in a year their bank votes (fomcVoterBanks(): New York always, others by the fixed
   rotation, judged by the speech date; applies to BIS and Fed-site speeches).
@@ -316,4 +321,4 @@ deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts      
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
 deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (13/13)
 deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (23/23)
-deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts       (16/16)
+deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts       (24/24)

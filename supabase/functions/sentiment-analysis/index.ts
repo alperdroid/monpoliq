@@ -41,7 +41,7 @@ import {
   fedTestimonyUrl, parseFedTestimonyPage, parseFedTestimonyFeed, testimonySpeaker, FED_TESTIMONY_FEED,
   fomcMeetingDocs, isFomcStatementText, minutesReleaseDates, minutesReleaseFallback, minutesMeetingDate,
 } from '../_shared/fed-history.ts';
-import { speechTwins, twinKey } from '../_shared/speech-twins.ts';
+import { speechTwins, twinKey, bodyKey, speechParts, urlCopies } from '../_shared/speech-twins.ts';
 import { bisArchiveTargets, REGIONAL_FED_TARGETS, feedLinks, speechLinks, linkDate, dateRange, type ProbeTarget } from '../_shared/source-probe.ts';
 import {
   REMARK_SOURCES, GDELT_WINDOW_DAYS, remarkSurname, verifyArticle, gdeltUrl, parseGdelt, rankCandidates, daysBetween,
@@ -1313,14 +1313,15 @@ async function loadExistingItems(bank: string, sbUrl: string, sbKey: string): Pr
         return true;
       })
       // the row's own key, and its speech key: the same speech from another source on the same day is stored already
-      .flatMap((d: any) => { const k = twinKey(d.title || '', d.item_date); return k ? [`${d.title}|${d.item_date}`, k] : [`${d.title}|${d.item_date}`]; }));
+      .flatMap((d: any) => [`${d.title}|${d.item_date}`, twinKey(d.title || '', d.item_date), bodyKey(d.title || '', d.item_date)].filter((k): k is string => !!k)));
   } catch { return new Set(); }
 }
 
-/** Stored already: the same title and date, or the same speech from another source that day (_shared/speech-twins.ts). */
+/** Stored already: the same title and date, the same speech from another source that day, or (a title without a speaker)
+ *  a speech with that title stored that day (_shared/speech-twins.ts). */
 function isStored(existing: Set<string>, title: string, date: string): boolean {
   if (existing.has(`${title}|${date}`)) return true;
-  const k = twinKey(title, date);
+  const k = speechParts(title) ? twinKey(title, date) : bodyKey(title, date);
   return !!k && existing.has(k);
 }
 
@@ -1394,8 +1395,11 @@ async function pruneDuplicateComms(bank: string, sbUrl: string, sbKey: string): 
     }
     const dropped = new Set(drop);
     const twins = speechTwins(all.filter(r => !dropped.has(r.id)));
-    drop.push(...twins);
-    if (twins.length) console.log(`${bank}: ${twins.length} speech twins (one speech stored twice)`);
+    for (const id of twins) dropped.add(id);
+    // one URL stored on two dates (FOMC minutes on the meeting day and again on their release day): one document
+    const copies = urlCopies(all.filter(r => !dropped.has(r.id)));
+    drop.push(...twins, ...copies);
+    if (twins.length || copies.length) console.log(`${bank}: ${twins.length} speech twins, ${copies.length} copies of one URL on another date`);
     for (let i = 0; i < drop.length; i += 50) {
       const ids = drop.slice(i, i + 50).map(id => `"${id}"`).join(',');
       await fetch(`${sbUrl}/rest/v1/sentiment_items?id=in.(${ids})`, { method: 'DELETE', headers: hd });
@@ -2704,27 +2708,30 @@ async function redateFomcMinutes(sbUrl: string, sbKey: string, apply: boolean) {
   const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=id,title,item_date,url&bank=eq.FED&source=eq.FOMC%20Minutes&order=item_date.asc&limit=1000`, { headers: hd });
   if (!r.ok) throw new Error(`could not read stored minutes: ${r.status}`);
   const rows: { id: string; title: string; item_date: string; url: string | null }[] = await r.json();
-  const changes: { id: string; title: string; from: string; to: string; stated: boolean }[] = [];
+  const changes: { id: string; title: string; from: string; to: string; stated: boolean; copy: boolean }[] = [];
   const unknown: string[] = [];
+  // the same minutes stored on their release day already: this row is a copy, deleted rather than moved (a move would
+  // clash with the stored row's title and date)
+  const onDay = new Set(rows.map(r => `${r.title}|${r.item_date}`));
   for (const row of rows) {
     const meeting = minutesMeetingDate(row);
     if (!meeting) { unknown.push(row.title); continue; }
     const d8 = meeting.replace(/-/g, '');
     const to = released[d8] || minutesReleaseFallback(d8);
-    if (row.item_date !== to) changes.push({ id: row.id, title: row.title, from: row.item_date, to, stated: !!released[d8] });
+    if (row.item_date !== to) changes.push({ id: row.id, title: row.title, from: row.item_date, to, stated: !!released[d8], copy: onDay.has(`${row.title}|${to}`) });
   }
-  let written = 0;
+  let written = 0, deleted = 0;
   if (apply) {
     for (const c of changes) {
-      const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${c.id}`, {
-        method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }, body: JSON.stringify({ item_date: c.to }),
-      });
-      if (p.ok) written++;
+      const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${c.id}`, c.copy
+        ? { method: 'DELETE', headers: { ...hd, 'Prefer': 'return=minimal' } }
+        : { method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' }, body: JSON.stringify({ item_date: c.to }) });
+      if (p.ok) { if (c.copy) deleted++; else written++; }
       else console.error('redate minutes failed:', c.title, p.status, await p.text());
     }
   }
   return {
-    mode: 'redate-fomc-minutes', apply, stored: rows.length, to_change: changes.length, written,
+    mode: 'redate-fomc-minutes', apply, stored: rows.length, to_change: changes.length, copies: changes.filter(c => c.copy).length, written, deleted,
     release_dates_read: Object.keys(released).length, from_rule: changes.filter(c => !c.stated).length, unknown,
     rows: changes.slice(-12).map(({ id: _id, ...c }) => c),
   };
