@@ -15,7 +15,22 @@ export interface WeightableItem {
   stat_weight?: number;
   /** Data series name (statistical items), e.g. 'CPI YoY'. */
   stat_metric?: string | null;
+  /** Layer 1 tags (relevance: policy | macro-adjacent | operational). */
+  policy_dimensions?: Record<string, unknown> | null;
+  /** Layer 1 relevance when read as its own column (policy_dimensions->>relevance). */
+  relevance?: string | null;
 }
+
+/** Layer 1's relevance tag: a `relevance` column selected on its own (backend reads), else policy_dimensions.relevance. */
+const relevanceOf = (i: WeightableItem) => i.relevance ?? (i.policy_dimensions?.relevance as string | null | undefined) ?? null;
+/**
+ * Communications that count in the index. Macro-adjacent ones (structural, financial-stability, research: e.g. a
+ * speech on competitiveness the frozen scorer reads as dovish for its words on investment) are left out, owner's
+ * decision Dec 2026: walk-forward from 2018 the fitted model on the index went 0.345 → 0.334 Brier, better in 2018–22
+ * and 2023–26 and for both banks. Operational items are already out (scored 0). Applied in commsWindow,
+ * weightedAggregate and blendedAggregate so every reader of the index agrees.
+ */
+export const countsInIndex = (i: WeightableItem) => relevanceOf(i) !== 'macro-adjacent';
 
 const DAY = 86400000;
 const daysBetween = (a: Date, b: Date) => (a.getTime() - b.getTime()) / DAY;
@@ -148,7 +163,7 @@ export function capSpeakerWeights(items: WeightableItem[], weights: number[]): n
 }
 
 export function weightedAggregate(sub: WeightableItem[], bank?: string, now: Date = new Date()): Aggregate {
-  const scored = sub.filter(i => Math.abs(i.net_score) > 0.001);
+  const scored = sub.filter(i => Math.abs(i.net_score) > 0.001 && countsInIndex(i));
   const inferredBank = bank || scored[0]?.bank || 'FED';
   const halfLife = dynamicHalfLife(inferredBank, now);
   if (!scored.length) return { avg: 0, n: 0, dist: {}, sentiment: 'NEUTRAL', half_life_days: halfLife };
@@ -238,7 +253,7 @@ export function commsWindow<T extends WeightableItem>(
   const cutoff = new Date(now.getTime() - days * DAY).toISOString().split('T')[0];
   const lastMeeting = lastMeetingDate(bank, now);
   return items.filter(i => {
-    if (i.bank !== bank.toUpperCase() || i.is_statistical) return false;
+    if (i.bank !== bank.toUpperCase() || i.is_statistical || !countsInIndex(i)) return false;
     if (i.item_date >= cutoff) return true;
     return !!lastMeeting && documentTier(i.source || '', i.title || '') === 1 && i.item_date >= lastMeeting;
   });
@@ -377,7 +392,7 @@ export function dynamicAlpha(
 }
 
 export function blendedAggregate(all: WeightableItem[], bank?: string, now: Date = new Date()): BlendResult {
-  const textItems = all.filter(i => !i.is_statistical);
+  const textItems = all.filter(i => !i.is_statistical && countsInIndex(i));
   const statItems = all.filter(i => i.is_statistical);
   const t = weightedAggregate(textItems, bank, now);
   const s = statsAggregate(statItems, bank, now);

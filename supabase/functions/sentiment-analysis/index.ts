@@ -61,6 +61,8 @@ interface It {
   label:string; word_count:number; reasons:string[];
   stat_metric:string|null; stat_value:number|null; stat_weight:number;
   policy_dimensions?:Record<string, unknown>|null;
+  /** Layer 1 relevance read as its own column (aggregation reads only; countsInIndex). */
+  relevance?:string|null;
 }
 
 // ── Cross-language / variant-title dedup helpers ──
@@ -1529,7 +1531,7 @@ async function loadSeriesHistory(bank: string, sbUrl: string, sbKey: string): Pr
 async function loadAllItemsForAggregation(bank: string, sbUrl: string, sbKey: string): Promise<It[]> {
   try {
     const resp = await fetch(
-      `${sbUrl}/rest/v1/sentiment_items?select=bank,source,item_date,title,url,is_statistical,hawk_pts,dove_pts,net_score,label,word_count,reasons,stat_metric,stat_value,stat_weight&bank=eq.${bank}&limit=1000`,
+      `${sbUrl}/rest/v1/sentiment_items?select=bank,source,item_date,title,url,is_statistical,hawk_pts,dove_pts,net_score,label,word_count,reasons,stat_metric,stat_value,stat_weight,relevance:policy_dimensions->>relevance&bank=eq.${bank}&limit=1000`,
       { headers: { 'Authorization': `Bearer ${sbKey}`, 'apikey': sbKey } }
     );
     if (!resp.ok) return [];
@@ -1540,6 +1542,7 @@ async function loadAllItemsForAggregation(bank: string, sbUrl: string, sbKey: st
       hawk_pts: d.hawk_pts || 0, dove_pts: d.dove_pts || 0, net_score: Number(d.net_score) || 0,
       label: d.label || 'neutral', word_count: d.word_count || 0, reasons: d.reasons || [],
       stat_metric: d.stat_metric, stat_value: d.stat_value != null ? Number(d.stat_value) : null, stat_weight: Number(d.stat_weight) || 0,
+      relevance: d.relevance ?? null,
     } as It));
   } catch { return []; }
 }

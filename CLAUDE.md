@@ -211,7 +211,7 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   breakevens (5y/10y/5y5y, Cleveland Fed) add no predictive power; for the ECB our model is about as good as the market
   measure. Tested Dec 2026 (rule: better in 2018–22 and 2023–26, t < −2): the index without macro-adjacent speeches,
   our model 0.345 → 0.334, t −1.99, better in both periods and for both banks (80 of 143 meetings), index today Fed
-  0.285 → 0.323, ECB 0.213 → 0.227: not applied, the published index is the owner's call. The owner's inflation study
+  0.285 → 0.323, ECB 0.213 → 0.227: applied Dec 2026 at the owner's request (countsInIndex, below). The owner's inflation study
   (bondpredictor, real-time median of 16 models, 3 months ahead): forecast change (forecast − latest y/y) and forecast − 2
   add nothing to our model; the change added to the market measure gave 0.278 → 0.238, t −2.08, but all of it in 2023
   (0.76 → 0.42; 2018–22 0.175 → 0.174) with the wrong sign (forecast falling inflation → hike: the banks kept hiking
@@ -246,6 +246,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - Do not change weights, tiers, decay (communications), the 10% speaker cap or the policy anchor
   (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts). Exception decided by the owner, Nov 2026:
   the anchor half-life is 60 days (was 120) in BOTH files, the value that predicted decisions best walk-forward.
+  Exception decided by the owner, Dec 2026: communications Layer 1 tagged macro-adjacent (structural, financial-stability,
+  research) are left out of the index: countsInIndex() in BOTH files, applied in commsWindow, weightedAggregate and
+  blendedAggregate; it reads policy_dimensions.relevance or a `relevance` column, so backend reads of the index
+  (sentiment-analysis loadAllItemsForAggregation, check-alerts, monetary-intelligence) select
+  relevance:policy_dimensions->>relevance (src/test/index-relevance.test.ts).
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the policy anchor and the rate facts in the
   predictions prompt (currentPolicyRate()). Predictions, alerts and the Dashboard all read publishedIndex().

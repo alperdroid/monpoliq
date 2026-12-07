@@ -32,7 +32,7 @@ async function generatePrediction(req: Request): Promise<Response> {
 
     const [commsRes, statsRes, scoresRes, minutesDiffFedRes, minutesDiffEcbRes] = await Promise.all([
       sb.from("sentiment_items")
-        .select("bank, source, title, item_date, is_statistical, net_score, label, reasons, hawk_pts, dove_pts")
+        .select("bank, source, title, item_date, is_statistical, net_score, label, reasons, hawk_pts, dove_pts, relevance:policy_dimensions->>relevance")
         .eq("is_statistical", false)
         .gte("item_date", cutoff90.toISOString().split("T")[0])
         .order("item_date", { ascending: false })
