@@ -90,3 +90,15 @@ export function partitionForScoring<T extends Classifiable>(docs: T[]): {
   }
   return { scorable, noise };
 }
+
+/**
+ * Layer 1 for a stored row that was never tagged (stored before Layer 1 existed). The title decides when it carries
+ * operational wording without policy vocabulary, or policy vocabulary (classifyRelevance reads those from the headline,
+ * whatever the body says); otherwise the verdict needs the text, as at import. null: the text is needed and missing.
+ */
+export function retagVerdict(doc: { title: string; source?: string }, text: string | null): RelevanceVerdict & { by: 'title' | 'text' } | null {
+  const v = classifyRelevance({ title: doc.title, source: doc.source });
+  if (v.relevance === 'policy' || (v.relevance === 'operational' && v.reason !== 'layer1:no-policy-content')) return { ...v, by: 'title' };
+  if (!text || text.split(/\s+/).length < 150) return null;
+  return { ...classifyRelevance({ title: doc.title, source: doc.source, text }), by: 'text' };
+}

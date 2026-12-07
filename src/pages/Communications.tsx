@@ -70,7 +70,7 @@ const Communications = () => {
         <div>
           <h1 className="text-lg font-semibold">Communications & Speeches</h1>
           <p className="text-xs text-muted-foreground mt-1">
-            Score based on communications only (speeches, testimony, press conferences; those on structural or financial-stability subjects are left out) — 45-day window
+            Score based on communications only (speeches, testimony, press conferences; those on structural or financial-stability subjects and staff blog posts are left out) — 45-day window
           </p>
         </div>
         <Button

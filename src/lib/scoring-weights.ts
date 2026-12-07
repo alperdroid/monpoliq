@@ -27,10 +27,13 @@ const relevanceOf = (i: WeightableItem) => i.relevance ?? (i.policy_dimensions?.
  * Communications that count in the index. Macro-adjacent ones (structural, financial-stability, research: e.g. a
  * speech on competitiveness the frozen scorer reads as dovish for its words on investment) are left out, owner's
  * decision Dec 2026: walk-forward from 2018 the fitted model on the index went 0.345 → 0.334 Brier, better in 2018–22
- * and 2023–26 and for both banks. Operational items are already out (scored 0). Applied in commsWindow,
- * weightedAggregate and blendedAggregate so every reader of the index agrees.
+ * and 2023–26 and for both banks. Operational items are already out (scored 0). Sources that are not rate-setters are
+ * out too (NOT_RATE_SETTERS: the ECB blog, written mostly by staff economists; the ECB history backfill never stored it,
+ * so the index's history was already without it; owner, Dec 2026). Applied in commsWindow, weightedAggregate and
+ * blendedAggregate so every reader of the index agrees.
  */
-export const countsInIndex = (i: WeightableItem) => relevanceOf(i) !== 'macro-adjacent';
+export const NOT_RATE_SETTERS = ['ECB Blog'];
+export const countsInIndex = (i: WeightableItem) => relevanceOf(i) !== 'macro-adjacent' && !NOT_RATE_SETTERS.includes(i.source);
 
 const DAY = 86400000;
 const daysBetween = (a: Date, b: Date) => (a.getTime() - b.getTime()) / DAY;

@@ -27,6 +27,12 @@ describe('index leaves macro-adjacent communications out', () => {
     expect(countsInIndex(policy[0])).toBe(true);
     expect(countsInIndex(speech('2026-11-13', 0.1, 'untagged'))).toBe(true);
   });
+  it('the ECB blog (staff, not rate-setters) does not count', () => {
+    const blog = { ...speech('2026-11-14', 0.8, 'Demand or supply-driven? How firms view inflation'), source: 'ECB Blog', policy_dimensions: { relevance: 'policy' } };
+    expect(countsInIndex(blog)).toBe(false);
+    expect(publishedIndex([...policy, blog], 'ECB', now).avg).toBe(publishedIndex(policy, 'ECB', now).avg);
+    expect(backendIndex([...policy, blog], 'ECB', now).text.n).toBe(2);
+  });
   it('the backend computes the same index', () => {
     const col = { ...structural, policy_dimensions: null, relevance: 'macro-adjacent' };
     expect(backendIndex([...policy, col], 'ECB', now).avg).toBe(publishedIndex([...policy, structural], 'ECB', now).avg);

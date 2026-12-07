@@ -244,6 +244,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   by sentiment-analysis mode 'restore-stat-levels' (admin; dry run unless apply).
 - Items Layer 1 marks 'operational' (policy_dimensions.relevance) are never scored: they stay at 0, are
   skipped by the frozen backfill, are not speaker-calibrated and do not count in speaker baselines.
+  Rows stored before Layer 1 existed (Dec 2026: 335 scored, newest Aug 2026) get their tag from mode 'retag-relevance'
+  (admin; bank; dry run unless apply; paged, 8 per call (texts are fetched one by one); retagVerdict in _shared/relevance-filter.ts: from the title when
+  the title decides, else the page text read again from the URL, the same verdict import gives). Operational ones go to 0
+  with the old score in policy_dimensions.retag.previous. Dec 2026 preview: 75 scored rows leave the index (48 ECB, 27 FED),
+  260 stay policy; our model's record 0.346 → 0.347 (no gain: a consistency fix).
 - Do not change weights, tiers, decay (communications), the 10% speaker cap or the policy anchor
   (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts). Exception decided by the owner, Nov 2026:
   the anchor half-life is 60 days (was 120) in BOTH files, the value that predicted decisions best walk-forward.
@@ -251,7 +256,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   research) are left out of the index: countsInIndex() in BOTH files, applied in commsWindow, weightedAggregate and
   blendedAggregate; it reads policy_dimensions.relevance or a `relevance` column, so backend reads of the index
   (sentiment-analysis loadAllItemsForAggregation, check-alerts, monetary-intelligence) select
-  relevance:policy_dimensions->>relevance (src/test/index-relevance.test.ts).
+  relevance:policy_dimensions->>relevance (src/test/index-relevance.test.ts). Also left out (owner, Dec 2026): sources that are
+  not rate-setters, NOT_RATE_SETTERS = ['ECB Blog'] (mostly staff economists; the ECB history backfill never stored the blog,
+  so the live index and its history now match; ECB index 0.249 → 0.255 that day, 9 posts in the window).
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the policy anchor and the rate facts in the
   predictions prompt (currentPolicyRate()). Predictions, alerts and the Dashboard all read publishedIndex().
@@ -322,3 +329,4 @@ deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts   
 deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (13/13)
 deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (23/23)
 deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts       (24/24)
+deno run --allow-read supabase/functions/_shared/tests/retag_test.ts              (13/13)

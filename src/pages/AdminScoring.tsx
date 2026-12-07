@@ -192,6 +192,30 @@ export default function AdminScoring() {
       setMnBusy(false);
     }
   };
+  // Layer 1 tags for communications stored before Layer 1 existed
+  const [rtApply, setRtApply] = useState(false);
+  const [rtConfirm, setRtConfirm] = useState(false);
+  const [rtBusy, setRtBusy] = useState(false);
+  const [rtLog, setRtLog] = useState<Record<string, unknown>[]>([]);
+  const [rtErr, setRtErr] = useState<string | null>(null);
+  const runRetag = async () => {
+    setRtConfirm(false); setRtBusy(true); setRtErr(null); setRtLog([]);
+    try {
+      await ensureBackendMode('retag-relevance');
+      for (const bank of ['fed', 'ecb']) {
+        let offset: number | null = 0;
+        // a page reads up to 8 texts (each fetch can take seconds); both a dry run and apply walk every page
+        while (offset != null) {
+          const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'retag-relevance', bank, apply: rtApply, offset, limit: 8 } });
+          if (error || data?.error) throw new Error(await functionError(error, data));
+          const res = (data?.result ?? {}) as Record<string, unknown>;
+          setRtLog(l => [...l, res]);
+          offset = (res.next_offset as number | null) ?? null;
+        }
+      }
+    } catch (e) { setRtErr(String((e as Error).message || e)); }
+    setRtBusy(false);
+  };
   // History backfill (2017 on), from each bank's own records
   const [ehBank, setEhBank] = useState<'ecb' | 'fed'>('ecb');
   // 'site': the bank's own records (Board / Executive Board, decisions); 'bis': BIS archive (euro-area governors, New York Fed
@@ -640,13 +664,43 @@ export default function AdminScoring() {
         {mnResult && (
           <div className="space-y-1 text-xs font-mono">
             <p>{String(mnResult.stored)} minutes stored · {String(mnResult.to_change)} to move ({String(mnResult.from_rule ?? 0)} by the three-week rule)
-              {mnResult.apply ? ` · moved ${String(mnResult.written)}` : ' · dry run'}</p>
+              {Number(mnResult.copies) ? ` · ${String(mnResult.copies)} copies of minutes stored on their release day (deleted on apply)` : ''}
+              {mnResult.apply ? ` · moved ${String(mnResult.written)}${Number(mnResult.deleted) ? `, deleted ${String(mnResult.deleted)}` : ''}` : ' · dry run'}</p>
             {Array.isArray(mnResult.rows) && (mnResult.rows as Record<string, unknown>[]).map((r, i) => (
               <p key={i}>{String(r.title)}: {String(r.from)} → {String(r.to)}{r.stated ? '' : ' (rule)'}</p>
             ))}
           </div>
         )}
         {mnErr && <p className="text-xs text-destructive">{mnErr}</p>}
+      </section>
+
+      {/* Layer 1 tags for rows stored before Layer 1 existed */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">Relevance tags: communications stored before tagging</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          Communications stored before the relevance filter existed have no tag, so they count in the index whatever their
+          subject. This gives each the tag a new item gets: from the title when the title decides it, otherwise from the text,
+          read again from its address. Tagged macro-adjacent or operational, it leaves the index; operational ones are set to 0,
+          as at import (the old score is kept with the row). Unchecked: lists the tags. Checked: writes them.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={rtApply} disabled={rtBusy} onCheckedChange={v => setRtApply(v === true)} />
+            Apply (write the tags)
+          </label>
+          <Button size="sm" disabled={rtBusy} onClick={() => (rtApply ? setRtConfirm(true) : runRetag())}>{rtBusy ? 'Running…' : 'Run'}</Button>
+        </div>
+        {rtLog.length > 0 && (
+          <div className="space-y-1 text-xs font-mono">
+            {rtLog.map((r, i) => (
+              <p key={i}>{String(r.bank)}: {String(r.read)} of {String(r.untagged_total)} untagged · {Object.entries((r.tagged ?? {}) as Record<string, number>).map(([k, v]) => `${k} ${v}`).join(', ') || 'none tagged'}
+                {' '}· {String(r.leaves_index)} leave the index{Number(r.left_untagged) ? ` · ${String(r.left_untagged)} left untagged (no text)` : ''}{r.apply ? ` · written ${String(r.written)}` : ''}</p>
+            ))}
+            <textarea readOnly className="w-full h-40 text-[11px] font-mono rounded border border-border bg-background p-2"
+              value={JSON.stringify(rtLog.flatMap(r => (r.rows as unknown[]) ?? []), null, 1)} onFocus={e => e.currentTarget.select()} />
+          </div>
+        )}
+        {rtErr && <p className="text-xs text-destructive">{rtErr}</p>}
       </section>
 
       {/* History backfill (ECB, Fed) */}
@@ -973,6 +1027,22 @@ export default function AdminScoring() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={() => dhConfirm && runDataHistory(dhConfirm)}>Write</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={rtConfirm} onOpenChange={setRtConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Write relevance tags to the untagged history?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Each untagged communication gets its relevance tag. Those tagged macro-adjacent or operational stop counting in the
+              index, and operational ones are set to 0 (their old score is kept with the row). The index history moves accordingly.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={runRetag}>Write</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

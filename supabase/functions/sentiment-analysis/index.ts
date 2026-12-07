@@ -9,7 +9,7 @@
 
 import { weightedAggregate, documentTier, MEETINGS_2026, commsWindow, publishedIndex, COMMS_WINDOW_DAYS } from '../_shared/scoring-weights.ts';
 import { applyTrendSurprise, type SeriesPoint } from '../_shared/consensus-surprise.ts';
-import { partitionForScoring } from '../_shared/relevance-filter.ts';
+import { partitionForScoring, retagVerdict } from '../_shared/relevance-filter.ts';
 import { applySpeakerCalibration, calibrateItem, baselinesFrom, rawScoreOf, pageStart, nextOffsetAfter } from '../_shared/speaker-calibration.ts';
 import { detectForwardGuidance, type GuidanceResult } from '../_shared/forward-guidance.ts';
 import { scoreCombined, scorerMode } from '../_shared/frozen-scoring.ts';
@@ -2736,6 +2736,50 @@ async function redateFomcMinutes(sbUrl: string, sbKey: string, apply: boolean) {
     rows: changes.slice(-12).map(({ id: _id, ...c }) => c),
   };
 }
+// ── Layer 1 tags for rows stored before Layer 1 existed ──
+// 335 scored communications (Dec 2026; the newest from Aug 2026) had no relevance tag, so they counted in the index by
+// default: press releases on banking data or collateral, research-style speeches. Each gets the tag import would have
+// given it (retagVerdict: from the title when the title decides, else from the page text, read again from its URL).
+// A row tagged operational is set to 0, as operational items are at import (its old score kept in retag.previous).
+// Rows whose text cannot be read stay untagged and are listed. Dry run unless apply; paged: a dry run walks by
+// offset, apply re-reads the shrinking list and steps over the rows it left untagged.
+async function retagRelevance(bank: string, sbUrl: string, sbKey: string, apply: boolean, offset = 0, limit = 8): Promise<Record<string, unknown>> {
+  const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
+  type Row = { id: string; source: string; title: string; url: string | null; item_date: string; net_score: number; label: string; policy_dimensions: Record<string, unknown> | null };
+  const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=id,source,title,url,item_date,net_score,label,policy_dimensions&bank=eq.${bank}&is_statistical=eq.false&policy_dimensions->>relevance=is.null&order=item_date.desc,id.desc&offset=${offset}&limit=${limit}`,
+    { headers: { ...hd, 'Prefer': 'count=exact' } });
+  if (!r.ok) throw new Error(`could not read untagged rows: ${r.status}`);
+  const total = Number((r.headers.get('content-range') || '').split('/')[1]) || 0;
+  const page: Row[] = await r.json();
+  const rows: Record<string, unknown>[] = [];
+  let written = 0, untagged = 0;
+  const counts: Record<string, number> = {};
+  for (const row of page) {
+    let v = retagVerdict({ title: row.title, source: row.source }, null);
+    if (!v && row.url) v = retagVerdict({ title: row.title, source: row.source }, await fetchPageText(row.url));
+    const score = Number(row.net_score) || 0, scored = Math.abs(score) > 0.001;
+    if (!v) { untagged++; rows.push({ date: row.item_date, source: row.source, title: row.title, score, relevance: null, note: row.url ? 'text could not be read' : 'no URL' }); continue; }
+    counts[v.relevance] = (counts[v.relevance] ?? 0) + 1;
+    const zero = v.relevance === 'operational' && scored;
+    rows.push({ date: row.item_date, source: row.source, title: row.title, score, relevance: v.relevance, by: v.by,
+      effect: v.relevance === 'policy' ? 'counts, as before' : scored ? (zero ? 'set to 0, leaves the index' : 'leaves the index') : 'unscored' });
+    if (!apply) continue;
+    const pd = { ...(row.policy_dimensions || {}), relevance: v.relevance,
+      retag: { at: new Date().toISOString().slice(0, 10), by: v.by, reason: v.reason, ...(zero ? { previous: { net_score: score, label: row.label } } : {}) } };
+    const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${row.id}`, {
+      method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+      body: JSON.stringify(zero ? { policy_dimensions: pd, net_score: 0, label: 'neutral', hawk_pts: 0, dove_pts: 0 } : { policy_dimensions: pd }),
+    });
+    if (p.ok) written++; else console.error('retag failed:', row.title, p.status, await p.text());
+  }
+  const more = page.length === limit;
+  return {
+    bank, apply, untagged_total: total, read: page.length, tagged: counts, left_untagged: untagged, written,
+    leaves_index: rows.filter(x => String(x.effect || '').startsWith('set to 0') || x.effect === 'leaves the index').length,
+    next_offset: more ? (apply ? offset + untagged + (page.length - untagged - written) : offset + limit) : null,
+    rows,
+  };
+}
 async function restoreStatLevels(sbUrl: string, sbKey: string, apply: boolean): Promise<Record<string, unknown>> {
   const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
   type Row = { id: string; bank: string; source: string; title: string; item_date: string; stat_metric: string | null; stat_value: number | null;
@@ -3522,7 +3566,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls'].includes(body.mode)) {
+    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls', 'retag-relevance'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -3541,6 +3585,16 @@ Deno.serve(async (req) => {
       });
     }
     //   { "mode": "rebuild-dissents", "apply": false }   (FOMC dissents from the statements; dry run by default)
+    //   { "mode": "retag-relevance", "bank": "fed"|"ecb", "apply": false, "offset": 0, "limit": 8 }   (Layer 1 tags for untagged rows)
+    if (body.mode === 'retag-relevance') {
+      try {
+        const b = String(body.bank || '').toUpperCase() === 'ECB' ? 'ECB' : 'FED';
+        const result = await retagRelevance(b, sbUrl, sbKey, body.apply === true, Math.max(0, Number(body.offset) || 0), Math.min(Math.max(1, Number(body.limit) || 8), 15));
+        return new Response(JSON.stringify({ mode: 'retag-relevance', run_id: run.run_id, result }), { headers: { ...CH, 'Content-Type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), { status: 500, headers: { ...CH, 'Content-Type': 'application/json' } });
+      }
+    }
     if (body.mode === 'redate-fomc-minutes') {
       try {
         return new Response(JSON.stringify(await redateFomcMinutes(sbUrl, sbKey, body.apply === true)), { headers: { ...CH, 'Content-Type': 'application/json' } });
