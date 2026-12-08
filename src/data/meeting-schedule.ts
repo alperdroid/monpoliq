@@ -64,7 +64,7 @@ export const CENTRAL_BANK_MEETINGS = ([
  * Decisions before the calendar above (Fed upper bound, ECB deposit facility rate; bps).
  * Checked against the stored FOMC statements and ECB "Monetary policy decisions" (the decision reader's
  * direction on each); the Fed's 2020-03-03 inter-meeting cut has no stored statement. Used where history
- * matters: the rate-action anchor at past dates and the fitted decision model. Pages that list meetings
+ * matters: the rate-action input of the frozen edge models at past dates and the fitted decision model. Pages that list meetings
  * keep CENTRAL_BANK_MEETINGS.
  */
 const HISTORY: Record<CentralBank, string> = {

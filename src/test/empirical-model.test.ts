@@ -5,7 +5,7 @@ import {
 } from '@/lib/empirical-model';
 import { publishedIndex } from '@/lib/scoring-weights';
 import { CENTRAL_BANK_MEETINGS, DECISION_HISTORY, POLICY_CALENDAR, policyRateOn } from '@/data/meeting-schedule';
-import { currentPolicyRate, ANCHOR_PARAMS as BACKEND_ANCHOR } from '../../supabase/functions/_shared/scoring-weights';
+import { currentPolicyRate, publishedIndex as backendIndex } from '../../supabase/functions/_shared/scoring-weights';
 import { ANCHOR_PARAMS } from '@/lib/scoring-weights';
 
 describe('logistic fit', () => {
@@ -125,11 +125,19 @@ describe('decision history', () => {
   });
 });
 
-describe('published anchor', () => {
-  it('is the same in the browser and the backend, with the 60-day half-life', () => {
-    const { calendar: _c1, ...front } = ANCHOR_PARAMS;
-    const { calendar: _c2, ...back } = BACKEND_ANCHOR;
-    expect(front).toEqual(back);
+describe('rate-action anchor', () => {
+  it('is not in the published index (owner, Dec 2026): the headline is words and data, in the browser and the backend', () => {
+    // a hike a month before, and no words or data: the headline stays 0 in both copies
+    const now = new Date('2026-11-25T12:00:00Z');
+    const items = [{ bank: 'FED', source: 'Fed Speech', item_date: '2026-11-20', title: 'Waller, Outlook', is_statistical: false, net_score: 0.2 }];
+    for (const idx of [publishedIndex(items, 'FED', now), backendIndex(items, 'FED', now)]) {
+      expect(idx.avg).toBe(idx.narrative);
+      expect(idx.avg).toBe(0.2);
+      expect('anchor' in idx).toBe(false);
+    }
+    expect(publishedIndex([], 'FED', now).avg).toBe(0);
+  });
+  it('keeps its 60-day half-life for the frozen edge models that read it', () => {
     expect(ANCHOR_PARAMS.half_life_days).toBe(60);
   });
 });

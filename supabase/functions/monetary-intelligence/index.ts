@@ -286,7 +286,7 @@ ${summarizeItems(fedComms)}
 ### Recent Economic Data:
 ${summarizeItems(fedStats)}
 
-### Published index: headline=${fedIdx.avg} (${fedIdx.sentiment}), comms=${fedComm ?? "N/A"} (n=${fedIdx.text.n}), stats=${fedIdx.stats.avg} (n=${fedIdx.stats.n}), policy anchor=${fedIdx.anchor.score}
+### Published index: headline=${fedIdx.avg} (${fedIdx.sentiment}), comms=${fedComm ?? "N/A"} (n=${fedIdx.text.n}), stats=${fedIdx.stats.avg} (n=${fedIdx.stats.n})
 
 ${formatMinutesDiff(fedMinutesDiff, "FED")}
 
@@ -297,7 +297,7 @@ ${summarizeItems(ecbComms)}
 ### Recent Economic Data:
 ${summarizeItems(ecbStats)}
 
-### Published index: headline=${ecbIdx.avg} (${ecbIdx.sentiment}), comms=${ecbComm ?? "N/A"} (n=${ecbIdx.text.n}), stats=${ecbIdx.stats.avg} (n=${ecbIdx.stats.n}), policy anchor=${ecbIdx.anchor.score}
+### Published index: headline=${ecbIdx.avg} (${ecbIdx.sentiment}), comms=${ecbComm ?? "N/A"} (n=${ecbIdx.text.n}), stats=${ecbIdx.stats.avg} (n=${ecbIdx.stats.n})
 
 ${formatMinutesDiff(ecbMinutesDiff, "ECB")}
 

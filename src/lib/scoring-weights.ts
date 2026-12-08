@@ -263,11 +263,10 @@ export function commsWindow<T extends WeightableItem>(
 }
 
 // ── Realized-action anchor: the stance implied by what the bank actually DID ──
-// A 25bp move maps to ±0.45 on the stance scale, recency-weighted over the
-// trailing 180 days (60d half-life) and clamped to ±0.70. This keeps a bank
-// that hiked from ranking below a bank that merely held, regardless of how much
-// chatter each produced inside the rolling communication window.
-export const ANCHOR_OMEGA = 0.35;
+// A 25bp move maps to ±0.45 on the stance scale, recency-weighted over the trailing 180 days (60d half-life) and
+// clamped to ±0.70. NOT part of the published index since Dec 2026 (owner's decision: the index is what members say and
+// the data, not the rate moves themselves; it was 35% of the headline). Kept only as an input of the frozen edge models
+// (edge-v1/v2/v3 put it beside the market curve; changing them would be edge-v4).
 
 /** Published anchor parameters — shown in the UI so the number is reproducible. */
 export const ANCHOR_PARAMS = {
@@ -276,7 +275,6 @@ export const ANCHOR_PARAMS = {
   half_life_days: 60,
   score_per_25bp: 0.45,
   clamp: 0.7,
-  omega: ANCHOR_OMEGA,
   formula: 'anchor = clamp(Σ (bps/25 × 0.45 × 0.5^(age/60)), ±0.70)',
   calendar: 'src/data/meeting-schedule.ts (verified decision dates)',
 } as const;
@@ -349,22 +347,17 @@ export interface BlendResult extends Aggregate {
   alpha: number;
   text: { avg: number; n: number };
   stats: { avg: number; n: number };
-  /** Weight of the realized-action anchor in the headline score. */
-  omega: number;
-  anchor: PolicyAnchor;
-  /** Pure text+stats narrative score, before the realized-action anchor. */
+  /** Text + stats blend: the headline itself since the action anchor left the index (Dec 2026). */
   narrative: number;
   /** How the headline was assembled, for the provenance panel. */
   provenance: {
     formula: string;
     alpha: number;
-    omega: number;
     comms_avg: number;
     comms_n: number;
     stats_avg: number;
     stats_n: number;
     narrative: number;
-    anchor_score: number;
     half_life_days: number;
     computed_at: string;
   };
@@ -405,23 +398,21 @@ export function blendedAggregate(all: WeightableItem[], bank?: string, now: Date
     bank,
     now,
   );
+  // the headline is what members say and the data; the rate moves themselves are not in it (owner, Dec 2026)
   const narrative = Math.round((alpha * t.avg + (1 - alpha) * s.avg) * 1000) / 1000;
-  const anchor = policyActionAnchor(bank || 'FED', now);
-  const omega = ANCHOR_OMEGA;
-  const avg = Math.round(((1 - omega) * narrative + omega * anchor.score) * 1000) / 1000;
+  const avg = narrative;
   const dist: Record<string, number> = { ...t.dist };
   for (const [k, v] of Object.entries(s.dist)) dist[k] = (dist[k] || 0) + v;
   return {
     avg, n: t.n + s.n, dist, sentiment: sentimentLabel(avg), half_life_days: t.half_life_days,
-    alpha, omega, anchor, narrative,
+    alpha, narrative,
     text: { avg: t.avg, n: t.n }, stats: { avg: s.avg, n: s.n },
     provenance: {
-      formula: 'headline = (1-ω)·[α·comms + (1-α)·stats] + ω·anchor',
-      alpha, omega,
+      formula: 'headline = α·comms + (1-α)·stats',
+      alpha,
       comms_avg: t.avg, comms_n: t.n,
       stats_avg: s.avg, stats_n: s.n,
       narrative,
-      anchor_score: anchor.score,
       half_life_days: t.half_life_days,
       computed_at: new Date().toISOString(),
     },

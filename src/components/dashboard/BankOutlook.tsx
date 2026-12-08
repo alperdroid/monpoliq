@@ -124,11 +124,9 @@ export function BankOutlook({ bank, items, today, odds, marketOdds, oddsLoading,
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3 px-4 py-3 mt-3 border-y border-border bg-surface/50">
+      <div className="grid grid-cols-2 gap-3 px-4 py-3 mt-3 border-y border-border bg-surface/50">
         <Stat label="Words" value={idx.text.n ? signed(idx.text.avg) : '—'} className={toneClass(idx.text.n ? idx.text.avg : null)} sub={`${idx.text.n} comms · 45d`} />
         <Stat label="Data" value={idx.stats.n ? signed(idx.stats.avg) : '—'} className={toneClass(idx.stats.n ? idx.stats.avg : null)} sub={`${idx.stats.n} releases · 60d`} />
-        <Stat label="Actions" value={signed(idx.anchor.score)} className={toneClass(idx.anchor.score)}
-          sub={`${idx.anchor.net_bps > 0 ? '+' : ''}${idx.anchor.net_bps}bp · 180d`} />
       </div>
 
       <div className="p-4 space-y-2">

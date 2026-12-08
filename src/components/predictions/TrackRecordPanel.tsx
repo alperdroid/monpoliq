@@ -51,8 +51,8 @@ function FittedRecord({ fitted, bank, loading }: { fitted: FittedOutlook | undef
     <div className="rounded-md bg-surface p-3 space-y-3">
       <p className="text-[11px] text-muted-foreground">
         Two models fitted on the {fitted.fittedOn} Fed and ECB decisions since 2017, no AI, each judged walk-forward: every meeting since {from} is
-        predicted only from the meetings before it. <span className="text-foreground">Our model</span> reads the published index (words, data and rate
-        actions, as on the Dashboard) and the direction of the last move. <span className="text-foreground">Market-implied</span> reads only the 6-month
+        predicted only from the meetings before it. <span className="text-foreground">Our model</span> reads the published index (words and data,
+        as on the Dashboard) and the direction of the last move. <span className="text-foreground">Market-implied</span> reads only the 6-month
         rate against the policy rate: what markets price, not our forecast.
       </p>
       <div className="grid md:grid-cols-2 gap-4">

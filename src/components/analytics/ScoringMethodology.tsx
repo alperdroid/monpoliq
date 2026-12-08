@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { ChevronDown, ExternalLink, FunctionSquare, Gauge, LineChart, Quote, Scale } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { documentTier, TIER_LABEL, ANCHOR_OMEGA } from '@/lib/scoring-weights';
+import { documentTier, TIER_LABEL } from '@/lib/scoring-weights';
 import type { SentimentItem } from '@/lib/api/sentiment';
 import { frozenOf, scoreKind } from '@/lib/scoring-provenance';
 import { ScoreProvenanceBadges } from '@/components/analytics/ScoreProvenanceBadges';
@@ -380,8 +380,7 @@ export function ScoringMethodology({ allItems }: { allItems: SentimentItem[] }) 
           <div>2. document z = ½·[(Σlabels + 8·μ_lex)/(n+8) − μ_lex]/σ_lex + ½·[(Σ(p_hawk−p_dove) + 8·μ_lin)/(n+8) − μ_lin]/σ_lin</div>
           <div>3. item score = clamp(z / 2.5, −1, +1); neutral inside ±0.10 · dimensions IP, PS, GL in [−1, +1]; composite = 0.45·IP + 0.40·PS + 0.15·GL (display)</div>
           <div>4. item weight = 2^(−age/half-life) × document tier (T1 1.0 / T2 0.7 / T3 0.4 / T4 0.1), any non-chair speaker capped at 10% of total weight</div>
-          <div>5. narrative = α·text + (1−α)·statistics, α from channel freshness (0.35–0.85)</div>
-          <div>6. published aggregate = {(1 - ANCHOR_OMEGA).toFixed(2)}·narrative + {ANCHOR_OMEGA.toFixed(2)}·realized-action anchor</div>
+          <div>5. published aggregate = α·text + (1−α)·statistics, α from channel freshness (0.35–0.85); the rate moves themselves are not part of it</div>
         </div>
       )}
 

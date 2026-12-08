@@ -88,7 +88,7 @@ const Dashboard = () => {
         <div>
           <h1 className="text-xl font-semibold">Policy outlook</h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            The published index blends what members say on monetary policy (45 days; speeches on structural or financial-stability subjects and staff blog posts are left out), the data (60 days) and recent rate actions. +1 is hawkish, −1 dovish.
+            The published index blends what members say on monetary policy (45 days; speeches on structural or financial-stability subjects and staff blog posts are left out), and the data (60 days). +1 is hawkish, −1 dovish.
           </p>
         </div>
         {ev && ev.n > 0 && (

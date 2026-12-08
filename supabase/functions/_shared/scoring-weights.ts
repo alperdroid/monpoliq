@@ -79,84 +79,9 @@ export function currentPolicyRate(bank: string, now: Date = new Date()): string 
   return b === 'FED' ? `${(upper - 0.25).toFixed(2)}–${upper.toFixed(2)}%` : `${upper.toFixed(2)}%`;
 }
 
-/** Weight of the realized-action anchor inside the headline aggregate. */
-export const ANCHOR_OMEGA = 0.35;
-
-/** Published anchor parameters — mirrored in src/lib/scoring-weights.ts. */
-export const ANCHOR_PARAMS = {
-  window_days: 180,
-  // 60 days since Nov 2026 (was 120): the half-life that predicts the next decision best (src/lib/empirical-model.ts)
-  half_life_days: 60,
-  score_per_25bp: 0.45,
-  clamp: 0.7,
-  omega: ANCHOR_OMEGA,
-  formula: 'anchor = clamp(Σ (bps/25 × 0.45 × 0.5^(age/60)), ±0.70)',
-  calendar: '_shared/scoring-weights.ts POLICY_ACTIONS (verified decision dates)',
-} as const;
-
-export interface AnchorAction {
-  date: string;
-  bps: number;
-  age_days: number;
-  decay: number;
-  contribution: number;
-}
-
-export interface PolicyAnchor {
-  score: number;
-  net_bps: number;
-  last: { date: string; bps: number } | null;
-  provenance: {
-    params: typeof ANCHOR_PARAMS;
-    actions: AnchorAction[];
-    raw: number;
-    clamped: boolean;
-    computed_at: string;
-  };
-}
-
-/**
- * Realized-action anchor: the stance implied by what the bank actually DID,
- * recency-weighted over the trailing 180 days (60d half-life). A 25bp move
- * maps to ±0.45 per 25bp before decay; the anchor is clamped to ±0.70. Each
- * contributing decision is returned so the number can be re-derived by hand.
- */
-export function policyActionAnchor(bank: string, now: Date = new Date()): PolicyAnchor {
-  const actions = POLICY_ACTIONS[bank.toUpperCase()] || [];
-  let num = 0;
-  let netBps = 0;
-  let last: { date: string; bps: number } | null = null;
-  const used: AnchorAction[] = [];
-  for (const a of actions) {
-    const age = (now.getTime() - new Date(a.date + 'T00:00:00Z').getTime()) / 86400000;
-    if (age < 0 || age > ANCHOR_PARAMS.window_days) continue;
-    if (!last || a.date > last.date) last = a;
-    const decay = Math.pow(0.5, age / ANCHOR_PARAMS.half_life_days);
-    const contribution = (a.bps / 25) * ANCHOR_PARAMS.score_per_25bp * decay;
-    num += contribution;
-    netBps += a.bps;
-    used.push({
-      date: a.date,
-      bps: a.bps,
-      age_days: Math.round(age),
-      decay: Math.round(decay * 1000) / 1000,
-      contribution: Math.round(contribution * 1000) / 1000,
-    });
-  }
-  const score = Math.round(Math.max(-ANCHOR_PARAMS.clamp, Math.min(ANCHOR_PARAMS.clamp, num)) * 1000) / 1000;
-  return {
-    score,
-    net_bps: netBps,
-    last,
-    provenance: {
-      params: ANCHOR_PARAMS,
-      actions: used.sort((x, y) => (x.date < y.date ? 1 : -1)),
-      raw: Math.round(num * 1000) / 1000,
-      clamped: Math.abs(num) > ANCHOR_PARAMS.clamp,
-      computed_at: new Date().toISOString(),
-    },
-  };
-}
+// The realized-action anchor (the rate moves themselves, 35% of the headline) left the published index in Dec 2026 at the
+// owner's request: the index is what members say and the data. The browser keeps policyActionAnchor only as an input of
+// the frozen edge models (src/lib/scoring-weights.ts). POLICY_ACTIONS stays: it gives the rate facts (currentPolicyRate).
 
 
 
@@ -395,20 +320,16 @@ export interface BlendResult extends Aggregate {
   alpha: number;
   text: { avg: number; n: number };
   stats: { avg: number; n: number };
-  omega: number;
-  anchor: PolicyAnchor;
   narrative: number;
   /** How the headline was assembled, for the provenance panel. */
   provenance: {
     formula: string;
     alpha: number;
-    omega: number;
     comms_avg: number;
     comms_n: number;
     stats_avg: number;
     stats_n: number;
     narrative: number;
-    anchor_score: number;
     half_life_days: number;
     computed_at: string;
   };
@@ -460,9 +381,8 @@ export function blendedAggregate(all: WeightableItem[], bank?: string, now: Date
     now,
   );
   const narrative = Math.round((alpha * t.avg + (1 - alpha) * s.avg) * 1000) / 1000;
-  const anchor = policyActionAnchor(bank || 'FED', now);
-  const omega = ANCHOR_OMEGA;
-  const avg = Math.round(((1 - omega) * narrative + omega * anchor.score) * 1000) / 1000;
+  // the headline is what members say and the data; the rate moves themselves are not in it (owner, Dec 2026)
+  const avg = narrative;
   const dist: Record<string, number> = { ...t.dist };
   for (const [k, v] of Object.entries(s.dist)) dist[k] = (dist[k] || 0) + v;
   return {
@@ -473,22 +393,18 @@ export function blendedAggregate(all: WeightableItem[], bank?: string, now: Date
     half_life_days: t.half_life_days,
     tier_mix: t.tier_mix,
     alpha,
-    omega,
-    anchor,
     narrative,
     text: { avg: t.avg, n: t.n },
 
     stats: { avg: s.avg, n: s.n },
     provenance: {
-      formula: 'headline = (1-ω)·[α·comms + (1-α)·stats] + ω·anchor',
+      formula: 'headline = α·comms + (1-α)·stats',
       alpha,
-      omega,
       comms_avg: t.avg,
       comms_n: t.n,
       stats_avg: s.avg,
       stats_n: s.n,
       narrative,
-      anchor_score: anchor.score,
       half_life_days: t.half_life_days,
       computed_at: new Date().toISOString(),
     },

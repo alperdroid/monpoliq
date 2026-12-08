@@ -2,7 +2,7 @@
 // Fitted decision models, no AI: P(hike) and P(cut) at a meeting from what was known the day before,
 // fitted on every recorded decision since 2017 (POLICY_CALENDAR, both banks pooled). Two L2-regularised
 // logistic regressions per model on standardised inputs; P(hold) is the remainder. Two models, kept apart:
-//   ours     the published index (headline: words, data and rate actions, as on the Dashboard) and the
+//   ours     the published index (headline: words and data, as on the Dashboard; rate moves left it Dec 2026) and the
 //            direction of the last move. This is the app's own call.
 //   market   the 6-month market rate minus the policy rate (Fed: mid of the target range; ECB: deposit
 //            rate), turned into odds the same way. What markets price, not our forecast; left out when
