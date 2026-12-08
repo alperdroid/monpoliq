@@ -24,7 +24,7 @@ import {
   statementDelta, fomcVote, fomcDissents, splitFedPresser, splitEcbPresser, scorePresser, scoreChunk,
   BEIGE_BOOK_DISTRICTS, beigeBookUrl, beigeBookText,
 } from '../_shared/text-signals.ts';
-import { BIS_FEED, parseBisRss, classifyMember, monpoliqTitle } from '../_shared/member-sources.ts';
+import { BIS_FEED, parseBisRss, classifyMember, monpoliqTitle, nonVotingActing } from '../_shared/member-sources.ts';
 import {
   FED_SPEECH_SOURCES, FED_SITE_SOURCE, feedItems, listingLinks, pageDate, presidentByline, pageTitle, speechTitle,
   isFomcVoter, pageText, metaAuthor, byPresident, type FedSpeechSource,
@@ -34,7 +34,7 @@ import {
 } from '../_shared/bundesbank.ts';
 import {
   ECB_KINDS, ECB_HISTORY_FIRST_YEAR, ECB_SPEECH_INDEX_LAST_YEAR, ECB_SPEECHES_CSV, ecbIndexUrl, parseEcbIndex, titleKey,
-  boardMemberOn, titleSpeaker, speechTitle as ecbSpeechTitle, speechesOfYear, isEnglishText, type EcbKind,
+  boardMemberOn, titleSpeaker, speechTitle as ecbSpeechTitle, speechesOfYear, isEnglishText, ECB_UNLISTED_DECISIONS, type EcbKind,
 } from '../_shared/ecb-history.ts';
 import {
   FED_HISTORY_FIRST_YEAR, fedSpeechesUrl, fomcHistoricalUrl, FOMC_CALENDARS_URL, parseFedSpeechPage, fomcDatesFrom,
@@ -1393,9 +1393,10 @@ async function pruneDuplicateComms(bank: string, sbUrl: string, sbKey: string): 
 }
 
 // ── Repair pass: re-score binding policy documents stuck at 0 ────────────────
-// A decision/statement can never legitimately be 0. If an older row was left at
-// 0 by a failed AI call it is re-fetched from its stored URL and re-scored.
-const POLICY_TITLE_FOR_REPAIR = /monetary policy decision|monetary policy statement|fomc statement|rate decision|policy decision/i;
+// A decision/statement can never legitimately be 0, nor can a press-conference transcript, minutes or an account (thousands
+// of words on policy). If an older row was left at 0 by a failed read it is re-fetched from its stored URL and re-scored
+// (Dec 2026: the FOMC press conference of 29 Oct 2025 sat at 0).
+const POLICY_TITLE_FOR_REPAIR = /monetary policy decision|monetary policy statement|fomc statement|rate decision|policy decision|press conference|fomc minutes|monetary policy account|account of the monetary policy/i;
 
 async function rescoreZeroPolicyDocs(bank: string, sbUrl: string, sbKey: string, aiKey: string): Promise<number> {
   try {
@@ -2201,6 +2202,8 @@ const STATISTICAL_RECLASSIFY_PATTERNS = [
   /survey\s+of\s+monetary\s+analysts/i,
   /\bsurvey\b[^.]{0,80}\b(lending|credit|loans?|banks?)\b/i,
   /\b(lending|credit|loans?)\b[^.]{0,80}\bsurvey\b/i,
+  // the ECB's data notices ("New data release: ECB wage tracker …"): data, not a policymaker's words (Dec 2026)
+  /^new data release\b/i,
 ];
 
 function shouldReclassifyAsStatistical(title: string, source = ''): boolean {
@@ -2760,6 +2763,49 @@ async function retagRelevance(bank: string, sbUrl: string, sbKey: string, apply:
     rows,
   };
 }
+// ── Rows filed in the wrong place (Dec 2026) ──
+// (a) communications that are surveys or the ECB's data notices (shouldReclassifyAsStatistical): moved to the statistical
+//     channel as the scrape files them at import (score 0, metric 'Survey'; the old score kept in policy_dimensions.misfiled):
+//     the April 2026 access-to-finance survey sat in the communications at +1.0, three wage-tracker notices at −0.09 to −0.26;
+// (b) speeches by an acting governor without a Governing Council vote (nonVotingActing, _shared/member-sources.ts): deleted,
+//     as both BIS paths now leave them out. Dry run unless apply.
+async function fixMisfiled(sbUrl: string, sbKey: string, apply: boolean): Promise<Record<string, unknown>> {
+  const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
+  type Row = { id: string; bank: string; source: string; title: string; item_date: string; net_score: number; label: string; policy_dimensions: Record<string, unknown> | null };
+  const rows: Row[] = [];
+  for (let from = 0; from < 50000; from += 1000) {
+    const r = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=id,bank,source,title,item_date,net_score,label,policy_dimensions&is_statistical=eq.false&order=item_date.asc,id.asc&offset=${from}&limit=1000`, { headers: hd });
+    if (!r.ok) throw new Error('could not read communications: ' + r.status);
+    const page: Row[] = await r.json();
+    rows.push(...page);
+    if (page.length < 1000) break;
+  }
+  const toStat = rows.filter(r => shouldReclassifyAsStatistical(r.title, r.source));
+  const speakerOfTitle = (t: string) => (t.includes(':') ? t.slice(0, t.indexOf(':')) : '');
+  const notMember = rows.filter(r => r.source === 'Member Speech (BIS)' && nonVotingActing({ speaker: speakerOfTitle(r.title) }, r.item_date));
+  let moved = 0, deleted = 0;
+  if (apply) {
+    for (const r of toStat) {
+      const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${r.id}`, {
+        method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+        body: JSON.stringify({
+          is_statistical: true, net_score: 0, label: 'neutral', hawk_pts: 0, dove_pts: 0,
+          stat_metric: 'Survey', stat_value: null, stat_weight: 1,
+          reasons: ['survey-reclassified-as-statistical', 'misfiled: stored as a communication before'],
+          policy_dimensions: { ...(r.policy_dimensions || {}), misfiled: { at: new Date().toISOString().slice(0, 10), moved: 'statistical',
+            previous: { net_score: Number(r.net_score) || 0, label: r.label } } },
+        }),
+      });
+      if (p.ok) moved++; else console.error('misfiled move failed:', r.title, p.status, await p.text());
+    }
+    for (const r of notMember) {
+      const d = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${r.id}`, { method: 'DELETE', headers: { ...hd, 'Prefer': 'return=minimal' } });
+      if (d.ok) deleted++; else console.error('misfiled delete failed:', r.title, d.status, await d.text());
+    }
+  }
+  const show = (r: Row) => ({ date: r.item_date, bank: r.bank, source: r.source, title: r.title, score: Number(r.net_score) || 0 });
+  return { mode: 'fix-misfiled', apply, communications: rows.length, to_statistical: toStat.map(show), not_rate_setters: notMember.map(show), moved, deleted };
+}
 async function restoreStatLevels(sbUrl: string, sbKey: string, apply: boolean): Promise<Record<string, unknown>> {
   const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
   type Row = { id: string; bank: string; source: string; title: string; item_date: string; stat_metric: string | null; stat_value: number | null;
@@ -3162,6 +3208,7 @@ async function fetchBisMemberSpeeches(bank: string, existing: Set<string>, cutof
       const date = m.delivered || m.published;
       if (!date || date < cutoffDate) continue;
       if (m.bank === 'FED' && !isFomcVoter(m.institution, date)) continue;          // regional presidents count only in their voting year
+      if (nonVotingActing(m, date)) continue;                                        // an acting governor without a Governing Council vote
       // The Bundesbank President comes from the Bundesbank feed (it has his interviews too); BIS only
       // supplies his speeches that the Bundesbank publishes in German only.
       if (/bundesbank/i.test(m.institution)) {
@@ -3245,6 +3292,10 @@ async function ecbHistoryEntries(year: number, notes: string[]): Promise<HistEnt
       if ((e.kind === 'speeches' || e.kind === 'interviews') && !boardMemberOn(titleSpeaker(e.title), e.date)) continue;
       entries.push({ kind: e.kind, date: e.date, title: e.title, source: e.source, url: e.url });
     }
+  }
+  // decisions the year's decisions page leaves out (January and March 2017)
+  for (const e of ECB_UNLISTED_DECISIONS) {
+    if (e.date.startsWith(String(year)) && !entries.some(x => x.kind === 'decisions' && x.date === e.date)) entries.push({ ...e });
   }
   // The ECB's dataset of all speeches: the only source after the index pages end (mid-2024), and it fills gaps in
   // every year (speeches and European Parliament hearings the index pages do not list). A speech the index lists
@@ -3536,7 +3587,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['repair-transcripts', 'scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls', 'retag-relevance'].includes(body.mode)) {
+    if (['repair-transcripts', 'fix-misfiled', 'scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls', 'retag-relevance'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -3573,6 +3624,14 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({ mode: 'retag-relevance', run_id: run.run_id, result }), { headers: { ...CH, 'Content-Type': 'application/json' } });
       } catch (e) {
         return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), { status: 500, headers: { ...CH, 'Content-Type': 'application/json' } });
+      }
+    }
+    //   { "mode": "fix-misfiled", "apply": false }   (surveys and data notices stored as communications; non-voting speakers)
+    if (body.mode === 'fix-misfiled') {
+      try {
+        return new Response(JSON.stringify(await fixMisfiled(sbUrl, sbKey, body.apply === true)), { headers: { ...CH, 'Content-Type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: (e as Error).message }), { status: 500, headers: { ...CH, 'Content-Type': 'application/json' } });
       }
     }
     if (body.mode === 'redate-fomc-minutes') {

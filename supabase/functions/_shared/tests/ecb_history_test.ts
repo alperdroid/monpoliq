@@ -1,5 +1,5 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts
-import { parseEcbIndex, titleKey, decodeHtml, ecbIndexUrl, boardMemberOn, titleSpeaker, parseSpeechCsvLine, speechTitle, speechesOfYear, isEnglishText } from '../ecb-history.ts';
+import { parseEcbIndex, titleKey, decodeHtml, ecbIndexUrl, boardMemberOn, titleSpeaker, parseSpeechCsvLine, speechTitle, speechesOfYear, isEnglishText, ECB_UNLISTED_DECISIONS } from '../ecb-history.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -24,6 +24,13 @@ check('accounts: live title and date from the document id', ac.length === 1 && a
 const interviews = `<dt isoDate="2019-12-16"><div class="date">16 December 2019</div></dt><dd><div class="title"><a href="/press/inter/date/2019/html/ecb.in191216_1~bb222205e4.en.html"  >Benoît Cœuré:&nbsp;Interview with Libération</a></div></dd>`;
 check('interviews: speaker and outlet', parseEcbIndex(interviews, 'interviews')[0]?.title === 'Benoît Cœuré: Interview with Libération');
 check('wrong kind finds nothing', parseEcbIndex(interviews, 'speeches').length === 0);
+// before spring 2017 the documents had no "ecb." prefix (is170119.en.html): the parser missed them until Dec 2026
+const early = `<dt isoDate="2017-01-19"><div class="date">19 January 2017</div></dt><dd><div class="title"><a href="/press/press_conference/monetary-policy-statement/2017/html/is170119.en.html">Mario Draghi, Vítor Constâncio: Introductory statement to the press conference (with Q&amp;A)</a></div></dd><dt isoDate="2017-01-12"><div class="date">12 January 2017</div></dt><dd><div class="title"><a href="/press/accounts/2017/html/mg170112.en.html">Account of the monetary policy meeting</a></div></dd>`;
+const est = parseEcbIndex(early, 'statements'), eac = parseEcbIndex(early, 'accounts');
+check('early 2017: press conference and account without the ecb. prefix', est.length === 1 && est[0].date === '2017-01-19' && est[0].title === 'ECB Monetary Policy Press Conference — 01/19/2017'
+  && eac.length === 1 && eac[0].date === '2017-01-12', JSON.stringify([est, eac]));
+check('early 2017: a decision the decisions page leaves out is known', ECB_UNLISTED_DECISIONS.map(e => e.date).join() === '2017-01-19,2017-03-09'
+  && ECB_UNLISTED_DECISIONS.every(e => e.kind === 'decisions' && e.title === 'Monetary policy decisions' && /pr17\d{4}\.en\.html$/.test(e.url)));
 
 check('title key ignores entities, punctuation and case', titleKey('Christine Lagarde: A warning from Europe&#039;s hot summer') === titleKey("christine lagarde  a warning from Europe’s hot summer"));
 check('decodeHtml strips tags and nbsp', decodeHtml('<b>A</b>&nbsp;&amp;&nbsp;B') === 'A & B');

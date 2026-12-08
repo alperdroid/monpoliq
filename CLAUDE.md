@@ -14,8 +14,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   sentiment-analysis/index.ts) are scored as action + words (decision-v1.0): the decision is read from
   the text and sets the base score; the other sentences, normalised on the statement genre, move it.
   All other documents use the general scorer, whose output is unchanged by the decision layer.
-- Surveys (bank lending, loan officer, consumer expectations, SAFE, monetary analysts) go to the
-  statistical channel on both the Fed and ECB side (shouldReclassifyAsStatistical()).
+- Surveys (bank lending, loan officer, consumer expectations, SAFE, monetary analysts) and the ECB's "New data release" notices
+  (wage tracker; Dec 2026) go to the statistical channel on both the Fed and ECB side (shouldReclassifyAsStatistical()), at
+  score 0 (they count in neither channel). Rows stored as communications before a rule existed (Dec 2026: the Apr 2026 SAFE
+  release at +1.0, three wage-tracker notices) are moved by mode 'fix-misfiled' (admin; dry run unless apply; old score kept
+  in policy_dimensions.misfiled), which also deletes BIS speeches by non-voting acting governors (below).
 - AI-found member remarks (sources 'GC Member Remark' / 'Fed Official Remark') come from a model that recalls
   them from memory, so they can be invented. They are scored on real text only after verification
   (_shared/remark-sources.ts): a published article that names the speaker, matches the headline and quotes
@@ -163,6 +166,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   speeches the index does not list (same title within 3 days), English only (isEnglishText; text, no page URL:
   policy_dimensions.text_source). Only Executive Board members on the date (ECB_EXECUTIVE_BOARD, kept equal to the
   roster's ecb-board entries by a test); frozen scorer only; rows tagged backfill:ecb-history. The blog is left out.
+  Before spring 2017 the documents have no "ecb." prefix (is170119.en.html): ECB_KINDS ids accept both since Dec 2026 (the
+  Jan and Mar 2017 press conferences and three 2017 accounts had been missed), and the Jan and Mar 2017 decisions, absent
+  from the decisions page, are ECB_UNLISTED_DECISIONS (pr170119/pr170309). Re-run 2017 and 2022 (9 Jun 2022 decision and
+  press conference were missed by the first run; the pages are listed and load).
 - Fed history (2017 on) comes from mode 'backfill-fed-history' (same routine, backfillHistory(); _shared/fed-history.ts):
   Board speeches from /newsevents/<year>-speeches.htm (live "Surname, Title" form) and, per FOMC meeting
   (fomchistorical<year> / fomccalendars), the statement, minutes and press-conference transcript at the live URLs.
@@ -171,7 +178,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   testimony.htm, parseFedTestimonyPage; this year from the testimony feed, kept only when the page's speaker links a Board
   biography: staff are left out), as "Name: Title", source 'Fed Testimony'. SEP tables are not backfilled; regional
   presidents come from BIS (New York) and FRASER (below). Rows tagged backfill:fed-history. Former Board members are in
-  the roster with since/until (since = joined the committee).
+  the roster with since/until (since = joined the committee). Dec 2026: the 3 Mar 2020 (unscheduled) statement is not stored
+  though the page is listed and passes isFomcStatementText: re-run 2020.
+  Each scrape re-reads and re-scores binding documents stuck at 0 (rescoreZeroPolicyDocs, POLICY_TITLE_FOR_REPAIR: decisions,
+  statements and, since Dec 2026, press-conference transcripts, minutes and accounts; the 29 Oct 2025 FOMC press conference).
 - The other rate-setters' history (2017 on) comes from mode 'backfill-bis-history' (bank, year; same routine,
   backfillHistory(..., 'bis'); _shared/bis-history.ts): the BIS central bankers' speeches archive, one zip per year with
   the texts, read as a stream (bisArchiveEntries: inflated on the fly, CsvStream jumps with native string search, only our
@@ -301,7 +311,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   twice). A scan of all 4,303 rows by URL, title words, scorer counts and same speaker/day found nothing else.
 - Only rate-setters count. ECB: Governing Council (Executive Board + euro-area NCB governors). FED: Board +
   regional presidents in a year their bank votes (fomcVoterBanks(): New York always, others by the fixed
-  rotation, judged by the speech date; applies to BIS and Fed-site speeches).
+  rotation, judged by the speech date; applies to BIS and Fed-site speeches). Acting governors count when they hold the
+  governor's powers (Sharon Donnery, Central Bank of Ireland, Jun–Aug 2019: in the roster), not when they have no vote at the
+  ECB (Margarita Delgado, Banco de España, 11 Jun–6 Sep 2024: NON_VOTING_ACTING in _shared/member-sources.ts, skipped by both
+  BIS paths).
 - The AI remark search (MEMBER_SOURCE 'ai'/'both') recalls from memory and returned 2024 news with 2026
   dates; keep it off unless verified sources are required.
   ADMIN_EMAILS: comma-separated emails allowed to run maintenance modes.
@@ -328,7 +341,7 @@ deno run --allow-read supabase/functions/_shared/tests/text_signals_test.ts     
 deno run --allow-env supabase/functions/_shared/tests/ai_test.ts               (10/10)
 deno run --allow-read supabase/functions/_shared/tests/trend_surprise_test.ts   (8/8)
 deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.ts (18/18)
-deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (23/23)
+deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (25/25)
 deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (20/20)
 deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts   (7/7)
 deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (8/8)
@@ -339,3 +352,4 @@ deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts     
 deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts       (24/24)
 deno run --allow-read supabase/functions/_shared/tests/retag_test.ts              (13/13)
 deno run --allow-read supabase/functions/_shared/tests/canonical_url_test.ts       (7/7)
+deno run --allow-read supabase/functions/_shared/tests/misfiled_test.ts           (9/9)

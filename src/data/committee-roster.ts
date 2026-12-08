@@ -119,7 +119,7 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
   { name: 'Emmanuel Moulin', patterns: ['moulin'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banque de France', since: '2026-06-02' },
   { name: 'Joachim Nagel', patterns: ['nagel'], bank: 'ECB', body: 'ecb-ncb', role: 'President', institution: 'Deutsche Bundesbank', since: '2022-01-01' },
   { name: 'Yannis Stournaras', patterns: ['stournaras'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bank of Greece', note: 'Third term from June 2026' },
-  { name: 'Gabriel Makhlouf', patterns: ['makhlouf'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Ireland', note: 'Second term from Sep 2026' },
+  { name: 'Gabriel Makhlouf', patterns: ['makhlouf'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Central Bank of Ireland', since: '2019-09-01', note: 'Second term from Sep 2026' },
   { name: 'Fabio Panetta', patterns: ['panetta'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: "Banca d'Italia", since: '2023-11-01' },
   { name: 'Mārtiņš Kazāks', patterns: ['kazāks', 'kazaks'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Latvijas Banka' },
   { name: 'Gediminas Šimkus', patterns: ['šimkus', 'simkus'], bank: 'ECB', body: 'ecb-ncb', role: 'Chairman of the Board', institution: 'Bank of Lithuania', note: 'Second term from Apr 2026' },
@@ -129,7 +129,7 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
   { name: 'Álvaro Santos Pereira', patterns: ['santos pereira'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de Portugal', since: '2025-10-06' },
   { name: 'Peter Kažimír', patterns: ['kažimír', 'kazimir'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Národná banka Slovenska', since: '2019-06-01' },
   { name: 'Primož Dolenc', patterns: ['dolenc'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banka Slovenije', since: '2026-03-01' },
-  { name: 'José Luis Escrivá', patterns: ['escrivá', 'escriva'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de España' },
+  { name: 'José Luis Escrivá', patterns: ['escrivá', 'escriva'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de España', since: '2024-09-06' },
 
   // former governors, kept for attributing their past communications
   { name: 'François Villeroy de Galhau', patterns: ['villeroy'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banque de France', until: '2026-06-02' },
@@ -142,6 +142,11 @@ export const COMMITTEE_ROSTER: RosterMember[] = [
   { name: 'Jens Weidmann', patterns: ['weidmann'], bank: 'ECB', body: 'ecb-ncb', role: 'President', institution: 'Deutsche Bundesbank', since: '2011-05-01', until: '2022-01-01' },
   { name: 'Ignazio Visco', patterns: ['visco'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: "Banca d'Italia", since: '2011-11-01', until: '2023-11-01' },
   { name: 'Pablo Hernández de Cos', patterns: ['hernández de cos', 'hernandez de cos'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de España', since: '2018-06-11', until: '2024-06-11' },
+  // acting governors who held the governor's powers sat on the Governing Council (Central Bank of Ireland, between Lane and
+  // Makhlouf). Margarita Delgado, acting for the Banco de España from 11 Jun to 6 Sep 2024, had no vote at the ECB: not listed
+  // (NON_VOTING_ACTING in supabase/functions/_shared/member-sources.ts). Dates checked Dec 2026.
+  { name: 'Sharon Donnery', patterns: ['donnery'], bank: 'ECB', body: 'ecb-ncb', role: 'Acting Governor', institution: 'Central Bank of Ireland', since: '2019-06-01', until: '2019-09-01',
+    note: 'Deputy Governor; acting Governor with the Governor’s powers between Philip Lane and Gabriel Makhlouf' },
   { name: 'Luis María Linde', patterns: ['linde'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de España', since: '2012-06-11', until: '2018-06-11' },
   { name: 'Carlos Costa', patterns: ['silva costa', 'carlos costa'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Banco de Portugal', since: '2010-06-07', until: '2020-07-20' },
   { name: 'Erkki Liikanen', patterns: ['liikanen'], bank: 'ECB', body: 'ecb-ncb', role: 'Governor', institution: 'Bank of Finland', since: '2004-07-12', until: '2018-07-12' },

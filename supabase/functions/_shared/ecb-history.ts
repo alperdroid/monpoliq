@@ -19,15 +19,26 @@ interface KindSpec {
 
 export const ECB_KINDS: Record<EcbKind, KindSpec> = {
   // Executive Board speeches and interviews: Governing Council members by definition
-  speeches: { path: 'press/key/date', source: 'ECB Press', id: /ecb\.sp\d{6}/ },
-  interviews: { path: 'press/inter/date', source: 'ECB Press', id: /ecb\.in\d{6}/ },
+  // ids: "ecb.sp191212…" since spring 2017, plain "sp170119.en.html" before (the parser missed those until Dec 2026: no
+  // ECB press conference stored for Jan or Mar 2017)
+  speeches: { path: 'press/key/date', source: 'ECB Press', id: /(?:\/|ecb\.)sp\d{6}/ },
+  interviews: { path: 'press/inter/date', source: 'ECB Press', id: /(?:\/|ecb\.)in\d{6}/ },
   // "Monetary policy decisions" press releases: decision documents (decision-v1.0 path)
-  decisions: { path: 'press/govcdec/mopo', source: 'ECB Press', id: /ecb\.mp\d{6}/ },
-  statements: { path: 'press/press_conference/monetary-policy-statement', source: 'ECB Press Conf', id: /ecb\.is\d{6}/ },
-  accounts: { path: 'press/accounts', source: 'ECB Monetary Policy Accounts', id: /ecb\.mg\d{6}/ },
+  decisions: { path: 'press/govcdec/mopo', source: 'ECB Press', id: /(?:\/|ecb\.)mp\d{6}/ },
+  statements: { path: 'press/press_conference/monetary-policy-statement', source: 'ECB Press Conf', id: /(?:\/|ecb\.)is\d{6}/ },
+  accounts: { path: 'press/accounts', source: 'ECB Monetary Policy Accounts', id: /(?:\/|ecb\.)mg\d{6}/ },
 };
 
 export const ECB_KIND_LIST = Object.keys(ECB_KINDS) as EcbKind[];
+
+/**
+ * Decisions the yearly decisions page does not list: it starts in April 2017; the January and March 2017 releases are
+ * press releases of the older form (pr170119.en.html, titled "Monetary policy decisions"; checked Dec 2026).
+ */
+export const ECB_UNLISTED_DECISIONS: EcbEntry[] = [
+  { kind: 'decisions', date: '2017-01-19', url: 'https://www.ecb.europa.eu/press/pr/date/2017/html/pr170119.en.html', title: 'Monetary policy decisions', source: 'ECB Press' },
+  { kind: 'decisions', date: '2017-03-09', url: 'https://www.ecb.europa.eu/press/pr/date/2017/html/pr170309.en.html', title: 'Monetary policy decisions', source: 'ECB Press' },
+];
 /** Earliest year whose index pages use the current markup. */
 export const ECB_HISTORY_FIRST_YEAR = 2017;
 

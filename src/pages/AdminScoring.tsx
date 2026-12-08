@@ -196,6 +196,22 @@ export default function AdminScoring() {
       setMnBusy(false);
     }
   };
+  // Rows filed in the wrong place: surveys/data notices stored as communications, speeches by non-voting acting governors
+  const [mfApply, setMfApply] = useState(false);
+  const [mfConfirm, setMfConfirm] = useState(false);
+  const [mfBusy, setMfBusy] = useState(false);
+  const [mfResult, setMfResult] = useState<Record<string, unknown> | null>(null);
+  const [mfErr, setMfErr] = useState<string | null>(null);
+  const runMisfiled = async () => {
+    setMfConfirm(false); setMfBusy(true); setMfErr(null); setMfResult(null);
+    try {
+      await ensureBackendMode('fix-misfiled');
+      const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'fix-misfiled', apply: mfApply } });
+      if (error || data?.error) throw new Error(await functionError(error, data));
+      setMfResult(data ?? null);
+    } catch (e) { setMfErr((e as Error).message); }
+    setMfBusy(false);
+  };
   // Layer 1 tags for communications stored before Layer 1 existed
   const [rtApply, setRtApply] = useState(false);
   const [rtConfirm, setRtConfirm] = useState(false);
@@ -681,6 +697,33 @@ export default function AdminScoring() {
         {mnErr && <p className="text-xs text-destructive">{mnErr}</p>}
       </section>
 
+      {/* Rows filed in the wrong place */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">Misfiled rows: surveys among communications, non-voting speakers</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          Surveys and the ECB&rsquo;s &ldquo;New data release&rdquo; notices stored as communications are moved to the data channel, as new
+          ones are filed (score 0, the old score kept with the row). Speeches by an acting governor without a Governing Council vote
+          (Banco de España, Jun&ndash;Sep 2024) are removed. Unchecked: lists them. Checked: writes.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={mfApply} disabled={mfBusy} onCheckedChange={v => setMfApply(v === true)} />
+            Apply (move and remove)
+          </label>
+          <Button size="sm" disabled={mfBusy} onClick={() => (mfApply ? setMfConfirm(true) : runMisfiled())}>{mfBusy ? 'Running…' : 'Run'}</Button>
+        </div>
+        {mfResult && (
+          <div className="space-y-1 text-xs font-mono">
+            <p>{(mfResult.to_statistical as unknown[] | undefined)?.length ?? 0} to the data channel · {(mfResult.not_rate_setters as unknown[] | undefined)?.length ?? 0} not rate-setters
+              {mfResult.apply ? ` · moved ${String(mfResult.moved)}, removed ${String(mfResult.deleted)}` : ' · dry run'}</p>
+            {[...((mfResult.to_statistical as Record<string, unknown>[]) ?? []), ...((mfResult.not_rate_setters as Record<string, unknown>[]) ?? [])].map((r, i) => (
+              <p key={i}>{String(r.date)} {String(r.source)}: {String(r.title).slice(0, 90)} ({String(r.score)})</p>
+            ))}
+          </div>
+        )}
+        {mfErr && <p className="text-xs text-destructive">{mfErr}</p>}
+      </section>
+
       {/* Layer 1 tags for rows stored before Layer 1 existed */}
       <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold">Relevance tags: communications stored before tagging</h2>
@@ -1034,6 +1077,22 @@ export default function AdminScoring() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={() => dhConfirm && runDataHistory(dhConfirm)}>Write</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={mfConfirm} onOpenChange={setMfConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Move misfiled surveys and remove non-voting speakers?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The listed surveys and data notices move to the data channel at score 0 (their old score is kept with the row), so they
+              stop counting in the communications index; the listed speeches by a non-voting acting governor are deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={runMisfiled}>Write</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -12,7 +12,7 @@
 // carries the New York Fed president (who votes every year) and almost no other Reserve Bank president.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { classifyMember, deliveredDate, type BisItem, type MemberSpeech } from './member-sources.ts';
+import { classifyMember, deliveredDate, nonVotingActing, type BisItem, type MemberSpeech } from './member-sources.ts';
 import { isFomcVoter } from './fed-speeches.ts';
 import { isEnglishText } from './ecb-history.ts';
 
@@ -199,6 +199,7 @@ export function bisEntryOf(r: BisRow, bank: 'FED' | 'ECB', year: number): { entr
   const title = bisTitle(r);
   if (!date || +date.slice(0, 4) !== year) return null;
   if (notMemberWhenSpeaking(role)) return { skip: { date, title, status: 'not a member when speaking' } };
+  if (nonVotingActing(m, date)) return { skip: { date, title, status: 'acting governor without a vote' } };
   if (!isRateSetterOn(m, date)) return { skip: { date, title, status: bank === 'FED' ? 'bank not voting that year' : 'not yet in the euro area' } };
   if (!isEnglishText(r.text)) return { skip: { date, title, status: 'not in English' } };
   return { entry: { date, title, url: r.url, text: r.text, speaker: m.speaker, institution: m.institution, bank } };

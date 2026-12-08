@@ -105,6 +105,19 @@ export function classifyMember(it: BisItem): MemberSpeech | null {
   return null;
 }
 
+/**
+ * Acting governors without a vote on the ECB Governing Council: the BIS lists them as "Acting Governor of …", which reads as
+ * a governor, but they are not rate-setters. Margarita Delgado, Deputy Governor, acted for the Banco de España from 11 June
+ * to 6 September 2024 (Banco de España's list of governors) without the right to vote at the ECB. An acting governor with the
+ * governor's full powers is a member: Sharon Donnery, Central Bank of Ireland, 1 June – 31 Aug 2019 (in the roster).
+ */
+export const NON_VOTING_ACTING: { speaker: RegExp; institution: RegExp; since: string; until: string }[] = [
+  { speaker: /\bdelgado\b/i, institution: /bank of spain|banco de espa/i, since: '2024-06-11', until: '2024-09-06' },
+];
+export function nonVotingActing(m: { speaker: string; institution?: string; bank?: string }, date: string): boolean {
+  return NON_VOTING_ACTING.some(x => x.speaker.test(m.speaker) && (!m.institution || x.institution.test(m.institution)) && date >= x.since && date < x.until);
+}
+
 /** Title in the "Speaker: title" form that speaker-calibration.extractSpeaker() understands. */
 export function monpoliqTitle(s: MemberSpeech): string {
   return `${s.speaker}: ${s.title}`;
