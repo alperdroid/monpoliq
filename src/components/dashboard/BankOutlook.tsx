@@ -57,7 +57,7 @@ interface Props {
   bank: Bank;
   items: Item[];
   today: string;
-  /** Our model's odds (the published index + last move). */
+  /** Our model's odds (the published index + last move + recent rate moves). */
   odds: Probs | null | undefined;
   /** Market-implied odds (6-month rate). */
   marketOdds?: Probs | null;
@@ -136,7 +136,7 @@ export function BankOutlook({ bank, items, today, odds, marketOdds, oddsLoading,
         </div>
         {oddsLoading ? <Skeleton className="h-8 w-full" /> : odds ? (
           <div className="space-y-2">
-            <div><p className="text-[10px] text-muted-foreground mb-0.5">Our model · the index above + last move</p><OddsBar probs={odds} /></div>
+            <div><p className="text-[10px] text-muted-foreground mb-0.5">Our model · the index above + last move + recent rate moves</p><OddsBar probs={odds} /></div>
             {marketOdds && <div><p className="text-[10px] text-muted-foreground mb-0.5">Market-implied · 6-month rate</p><OddsBar probs={marketOdds} /></div>}
             {marketOdds && argmax(odds) !== argmax(marketOdds) && (
               <p className="text-[11px] rounded bg-prediction/10 px-2 py-1">Our model and the market disagree: ours says {argmax(odds)}, the market {argmax(marketOdds)}.</p>

@@ -43,7 +43,7 @@ export function NextDecisionCompare({ fitted, fitting }: { fitted: FittedOutlook
               </div>
               {f && <span className="text-xs text-muted-foreground">Next decision <span className="text-foreground font-medium">{shortDate(f.date)}</span></span>}
             </div>
-            <View title="Our model" note="the published index + last move, fitted on decisions since 2017 · no AI" probs={f?.probs ?? null} loading={fitting}
+            <View title="Our model" note="the published index + last move + recent rate moves, fitted on decisions since 2017 · no AI" probs={f?.probs ?? null} loading={fitting}
               empty="Not enough decided meetings to fit." />
             <View title="Market-implied" note="6-month rate − policy rate, turned into odds on past meetings" probs={m?.probs ?? null} loading={fitting}
               empty="Market rates could not be loaded." />

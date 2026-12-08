@@ -70,7 +70,8 @@ describe('meeting inputs', () => {
     expect(m.lastMove).toBe(1);                                                    // Sep 2026 was a hike
     expect(m.headline).toBe(publishedIndex([items[0]] as never, 'FED', new Date('2026-10-27T23:59:59Z')).avg);
     expect(m.shortRate).toBeCloseTo(1 - policyLevel('FED', '2026-10-27'), 6);     // last print on or before the day before
-    expect(ourRow(m).x).toEqual([1, m.headline]);
+    expect(ourRow(m).x).toEqual([1, m.headline, m.anchor]);
+    expect(m.anchor).toBeGreaterThan(0);                                            // a hike in the 180 days before
     expect(marketRow(m).x).toEqual([m.shortRate]);
     expect(meetingInputs([], 'ECB', { date: '2025-03-06', bps: -25 }).lastMove).toBe(-1);   // Jan 2025 cut
   });

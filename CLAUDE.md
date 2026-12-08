@@ -212,7 +212,7 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   shown since the AI odds were removed; the panel shows the fitted models).
   Fitted models (src/lib/empirical-model.ts, no AI), owner's choice Nov 2026 ("option 1"), shown side by side on
   Predictions and the Dashboard: OUR MODEL = the published index (headline: words and data; rate actions left it Dec 2026)
-  + direction of the last move; MARKET-IMPLIED = the 6-month rate minus the policy rate (Fed range midpoint, ECB deposit rate; null when the
+  + direction of the last move + the realized-action anchor as an input of its own (MeetingInputs.anchor, owner Dec 2026); MARKET-IMPLIED = the 6-month rate minus the policy rate (Fed range midpoint, ECB deposit rate; null when the
   rates cannot be loaded), labelled as the market's view, not our forecast. Both logistic P(hike)/P(cut), pooled over both
   banks, fitted on every decision since 2017 (POLICY_CALENDAR) with what was known the day before; judged walk-forward from
   2018 (each meeting from earlier meetings only; never leave-one-out, which leaks the future); exact Newton fit. Where
@@ -271,12 +271,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   Exception decided by the owner, Dec 2026: the realized-action anchor (35% of the headline) is NOT in the published index:
   headline = α·comms + (1−α)·stats in BOTH files (BlendResult has no anchor/omega; the Dashboard card, Score Attribution,
   the methodology card and the monetary-intelligence prompt no longer show it). The index history and every past index
-  value are recomputed from the stored rows, so the history has no anchor either. policyActionAnchor/ANCHOR_PARAMS stay in
-  src/lib/scoring-weights.ts only as an input of the frozen edge models (edge-v1/v2/v3: market curve + recent rate actions;
+  value are recomputed from the stored rows, so the history has no anchor either. policyActionAnchor/ANCHOR_PARAMS stay in src/lib/scoring-weights.ts as a model input: our model (above) and the frozen edge models (edge-v1/v2/v3: market curve + recent rate actions;
   changing that is edge-v4); the backend copy was removed. Effect on Dec 2026 data: index today Fed 0.313 → 0.389, ECB
   0.235 → 0.275; our model 0.347 → 0.383 Brier, right 112 → 98 of 143 (t 2.93, worse): the rate moves carried the
-  information. The anchor as its own input of our model (index without it) tested 0.323, 117 of 143, better in both
-  periods (t −1.79 vs the old index): not applied, the owner's call.
+  information. The anchor as its own input of our model (index without it): 0.323, 117 of 143, better in both periods
+  (t −1.79 vs the old index): adopted by the owner, Dec 2026 (ourRow = [lastMove, headline, anchor]; empirical-model.ts).
   Exception decided by the owner, Dec 2026: communications Layer 1 tagged macro-adjacent (structural, financial-stability,
   research) are left out of the index: countsInIndex() in BOTH files, applied in commsWindow, weightedAggregate and
   blendedAggregate; it reads policy_dimensions.relevance or a `relevance` column, so backend reads of the index
@@ -286,7 +285,8 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   so the live index and its history now match; ECB index 0.249 → 0.255 that day, 9 posts in the window).
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the rate facts in the predictions prompt (currentPolicyRate()),
-  the fitted model's last move and the edge models' rate-action input (no longer the published index, Dec 2026). Predictions, alerts and the Dashboard all read publishedIndex().
+  the fitted model's last move and rate-action input, and the edge models' rate-action input (no longer the published
+  index, Dec 2026). Predictions, alerts and the Dashboard all read publishedIndex().
   The scrape stores the same numbers in sentiment_scores (storeIndex in sentiment-analysis: score_1 = communications
   only, score_2 = the headline; read by the counterfactual and policy-copilot prompts) from the index window only
   (loadIndexItems: 120 days, newest first, paged). The old read took 1000 rows in no order, so with the backfilled

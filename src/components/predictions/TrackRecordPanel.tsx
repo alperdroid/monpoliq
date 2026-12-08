@@ -52,11 +52,11 @@ function FittedRecord({ fitted, bank, loading }: { fitted: FittedOutlook | undef
       <p className="text-[11px] text-muted-foreground">
         Two models fitted on the {fitted.fittedOn} Fed and ECB decisions since 2017, no AI, each judged walk-forward: every meeting since {from} is
         predicted only from the meetings before it. <span className="text-foreground">Our model</span> reads the published index (words and data,
-        as on the Dashboard) and the direction of the last move. <span className="text-foreground">Market-implied</span> reads only the 6-month
+        as on the Dashboard), the direction of the last move and the recent rate moves, as an input of their own. <span className="text-foreground">Market-implied</span> reads only the 6-month
         rate against the policy rate: what markets price, not our forecast.
       </p>
       <div className="grid md:grid-cols-2 gap-4">
-        <ModelScore title="Our model" note="published index + last move" ev={fitted.ours.evaluation} bank={bank} />
+        <ModelScore title="Our model" note="published index + last move + recent rate moves" ev={fitted.ours.evaluation} bank={bank} />
         {fitted.market
           ? <ModelScore title="Market-implied" note="6-month rate − policy rate" ev={fitted.market.evaluation} bank={bank} />
           : <p className="text-xs text-muted-foreground">Market rates could not be loaded, so there is no market-implied record.</p>}

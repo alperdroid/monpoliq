@@ -2,8 +2,11 @@
 // Fitted decision models, no AI: P(hike) and P(cut) at a meeting from what was known the day before,
 // fitted on every recorded decision since 2017 (POLICY_CALENDAR, both banks pooled). Two L2-regularised
 // logistic regressions per model on standardised inputs; P(hold) is the remainder. Two models, kept apart:
-//   ours     the published index (headline: words and data, as on the Dashboard; rate moves left it Dec 2026) and the
-//            direction of the last move. This is the app's own call.
+//   ours     the published index (headline: words and data, as on the Dashboard), the direction of the last move and the
+//            recent rate moves (the realized-action anchor, 180 days, 60-day half-life) as an input of their own. This is
+//            the app's own call. Dec 2026, owner: the anchor left the index; as its own input the record went 0.347 (anchor
+//            inside the index) → 0.323 Brier, 112 → 117 of 143 right, better in 2018–22 and 2023–26 (t −1.79); without it
+//            anywhere, 0.383.
 //   market   the 6-month market rate minus the policy rate (Fed: mid of the target range; ECB: deposit
 //            rate), turned into odds the same way. What markets price, not our forecast; left out when
 //            the rates could not be loaded.
@@ -15,7 +18,7 @@
 // falling inflation raised the odds of a hike: the banks kept hiking past the peak); a plain AR forecast does as well.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { publishedIndex } from '@/lib/scoring-weights';
+import { publishedIndex, policyActionAnchor } from '@/lib/scoring-weights';
 import { addDays, valueAt, type Item, type Obs } from '@/lib/edge-signals';
 import { brier, actionOf, argmax, type Action, type Probs } from '@/lib/track-record';
 import { POLICY_CALENDAR, policyRateOn } from '@/data/meeting-schedule';
@@ -39,6 +42,8 @@ export interface MeetingInputs {
   headline: number;
   /** Direction of the previous decision: +1 hike, −1 cut, 0 hold. */
   lastMove: number;
+  /** Recent rate moves as the day before (realized-action anchor: ±0.45 per 25bp, 60-day half-life, 180 days, ±0.70). */
+  anchor: number;
   /** 6-month rate minus the policy rate (%), or null without rates. */
   shortRate: number | null;
 }
@@ -66,11 +71,12 @@ export function meetingInputs(items: Item[], bank: Bank, meeting: { date: string
   return {
     bank, date: meeting.date, outcome: typeof meeting.bps === 'number' ? actionOf(meeting.bps) : null,
     headline: idx.avg, lastMove: prev == null ? 0 : Math.sign(prev),
+    anchor: policyActionAnchor(bank, new Date(asOf + 'T23:59:59Z')).score,
     shortRate: r == null ? null : Math.round((r - policyLevel(bank, asOf)) * 1000) / 1000,
   };
 }
 
-export const ourRow = (m: MeetingInputs): MeetingRow => ({ bank: m.bank, date: m.date, outcome: m.outcome, x: [m.lastMove, m.headline] });
+export const ourRow = (m: MeetingInputs): MeetingRow => ({ bank: m.bank, date: m.date, outcome: m.outcome, x: [m.lastMove, m.headline, m.anchor] });
 export const marketRow = (m: MeetingInputs): MeetingRow => ({ bank: m.bank, date: m.date, outcome: m.outcome, x: [m.shortRate ?? 0] });
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
