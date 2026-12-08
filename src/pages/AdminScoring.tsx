@@ -149,21 +149,25 @@ export default function AdminScoring() {
   };
   // Data-release history (2017 on): US from FRED first releases, euro area from Eurostat before the live feed
   const [dhApply, setDhApply] = useState(false);
-  const [dhConfirm, setDhConfirm] = useState<null | 'fred' | 'eurostat'>(null);
+  const [dhConfirm, setDhConfirm] = useState<null | 'fred' | 'eurostat' | 'eurostat-gdp'>(null);
   const [dhBusy, setDhBusy] = useState(false);
   const [dhLog, setDhLog] = useState<Record<string, unknown>[]>([]);
   const [dhErr, setDhErr] = useState<string | null>(null);
-  const runDataHistory = async (which: 'fred' | 'eurostat') => {
+  const runDataHistory = async (which: 'fred' | 'eurostat' | 'eurostat-gdp') => {
     setDhConfirm(null); setDhBusy(true); setDhErr(null); setDhLog([]);
     try {
-      const mode = `backfill-${which}`;
+      const mode = which === 'fred' ? 'backfill-fred' : 'backfill-eurostat';
       await ensureBackendMode(mode);
-      // up to where the stored releases start (US 2025, euro area 2026); a few years per call keeps each run short
+      // up to where the stored releases start (US 2025, euro area 2026); a few years per call keeps each run short.
+      // eurostat-gdp: the euro-area GDP releases the live feed lost in 2026 (same-day releases were read as one), only where
+      // no GDP print is stored within 45 days
+      const today = new Date().toISOString().slice(0, 10);
       const chunks = which === 'fred'
         ? [['2017-01-01', '2019-12-31'], ['2020-01-01', '2022-12-31'], ['2023-01-01', '2024-12-31']]
-        : [['2017-01-01', '2025-12-31']];
+        : which === 'eurostat' ? [['2017-01-01', '2025-12-31']] : [['2026-01-01', today]];
+      const extra = which === 'eurostat-gdp' ? { metrics: ['GDP'], gaps_only: true } : {};
       for (const [from, to] of chunks) {
-        const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode, from, to, apply: dhApply } });
+        const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode, from, to, apply: dhApply, ...extra } });
         if (error || data?.error) throw new Error(`${from}–${to}: ${await functionError(error, data)}`);
         setDhLog(l => [...l, data]);
       }
@@ -620,7 +624,8 @@ export default function AdminScoring() {
           The index&rsquo;s data part, and so &ldquo;our model&rdquo; on Predictions, needs data releases as far back as the
           communications. US: FRED first releases with their real publication dates for 2017&ndash;2024 (needs FRED_API_KEY). Euro area:
           Eurostat&rsquo;s database for 2017&ndash;2025, scored with the live thresholds (revised figures, release dates
-          approximate). Unchecked: counts only. Checked: writes.
+          approximate). &ldquo;Euro-area GDP: fill 2026 gaps&rdquo; adds the 2026 GDP releases the live feed lost (until Dec 2026 it kept one
+          Eurostat release per day), only where no GDP print is stored within 45 days: run it after a scrape. Unchecked: counts only. Checked: writes.
         </p>
         <div className="flex flex-wrap items-center gap-4">
           <label className="flex items-center gap-2 text-sm">
@@ -629,6 +634,7 @@ export default function AdminScoring() {
           </label>
           <Button size="sm" disabled={dhBusy} onClick={() => (dhApply ? setDhConfirm('fred') : runDataHistory('fred'))}>US data (FRED)</Button>
           <Button size="sm" disabled={dhBusy} onClick={() => (dhApply ? setDhConfirm('eurostat') : runDataHistory('eurostat'))}>Euro-area data (Eurostat)</Button>
+          <Button size="sm" variant="outline" disabled={dhBusy} onClick={() => (dhApply ? setDhConfirm('eurostat-gdp') : runDataHistory('eurostat-gdp'))}>Euro-area GDP: fill 2026 gaps</Button>
           {dhBusy && <span className="text-xs text-muted-foreground">Running…</span>}
         </div>
         {dhLog.length > 0 && (
@@ -637,6 +643,7 @@ export default function AdminScoring() {
               <p key={i}>
                 {String(r.mode)} {String(r.from)}–{String(r.to)}: {String(r.found)} releases ({String(r.first ?? '—')} → {String(r.last ?? '—')})
                 {r.apply ? ` · written ${String(r.saved)}` : ' · dry run'}
+                {Number(r.skipped_near_stored) ? ` · ${String(r.skipped_near_stored)} left out (a print of that series is stored within 45 days)` : ''}
                 {r.by_metric ? ` · ${Object.entries(r.by_metric as Record<string, number>).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}
                 {Array.isArray(r.errors) && (r.errors as string[]).length > 0 ? ` · errors: ${(r.errors as string[]).join('; ')}` : ''}
               </p>
@@ -1018,7 +1025,7 @@ export default function AdminScoring() {
       <AlertDialog open={dhConfirm !== null} onOpenChange={o => !o && setDhConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Write the {dhConfirm === 'fred' ? 'US (FRED)' : 'euro-area (Eurostat)'} data history?</AlertDialogTitle>
+            <AlertDialogTitle>Write the {dhConfirm === 'fred' ? 'US (FRED)' : dhConfirm === 'eurostat-gdp' ? 'missing 2026 euro-area GDP' : 'euro-area (Eurostat)'} data history?</AlertDialogTitle>
             <AlertDialogDescription>
               Data releases from 2017 are added to the statistical channel (rows already stored are updated, not duplicated). The index&rsquo;s
               history and the fitted models change accordingly; today&rsquo;s index does not, as it reads the last 60 days only.

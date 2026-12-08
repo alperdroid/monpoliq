@@ -42,6 +42,7 @@ import {
   fomcMeetingDocs, isFomcStatementText, minutesReleaseDates, minutesReleaseFallback, minutesMeetingDate,
 } from '../_shared/fed-history.ts';
 import { speechTwins, twinKey, bodyKey, speechParts, urlCopies } from '../_shared/speech-twins.ts';
+import { canonicalUrl } from '../_shared/canonical-url.ts';
 import { bisArchiveTargets, REGIONAL_FED_TARGETS, feedLinks, speechLinks, linkDate, dateRange, type ProbeTarget } from '../_shared/source-probe.ts';
 import {
   REMARK_SOURCES, GDELT_WINDOW_DAYS, remarkSurname, verifyArticle, gdeltUrl, parseGdelt, rankCandidates, daysBetween,
@@ -72,27 +73,6 @@ function htmlDecode(s: string): string {
     .replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&#39;/g, "'")
     .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&nbsp;/g, ' ');
-}
-function canonicalUrl(url: string): string {
-  if (!url) return '';
-  let u = url.toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
-  u = u.replace(/^www\./, '');
-  // Collapse duplicate slashes (e.g. ecb.europa.eu//press → ecb.europa.eu/press)
-  u = u.replace(/([^:])\/{2,}/g, '$1/');
-  // Strip query/fragment
-  u = u.split('?')[0].split('#')[0];
-  // Language path segments → __lang__
-  u = u.replace(/\/(en|de|fr|es|it|nl|pt)\//g, '/__lang__/');
-  // Bundesbank German↔English path equivalents
-  u = u
-    .replace(/\/presse\/reden\//g, '/press/speeches/')
-    .replace(/\/presse\/interviews\//g, '/press/interviews/')
-    .replace(/\/presse\/gastbeitraege\//g, '/press/contributions/')
-    .replace(/\/presse\//g, '/press/');
-  // Bundesbank trailing numeric IDs differ between DE/EN — strip them
-  u = u.replace(/-\d{4,}$/, '');
-  u = u.replace(/\.(en|de|fr|es|it|nl|pt)\.(html?|pdf)$/i, '.$2');
-  return u;
 }
 function normalizedTitle(t: string): string {
   return htmlDecode(t).toLowerCase()
@@ -1767,10 +1747,10 @@ async function backfillFred(key: string, fromDate: string, toDate = new Date().t
  * thresholds. Eurostat serves revised figures and the release date is the series' usual delay after its
  * reference period (both noted in reasons). Released between `fromDate` and `toDate` only.
  */
-async function backfillEurostat(fromDate: string, toDate: string): Promise<{ items: It[]; errors: string[] }> {
+async function backfillEurostat(fromDate: string, toDate: string, metrics: string[] | null = null): Promise<{ items: It[]; errors: string[] }> {
   const since = new Date(new Date(fromDate + 'T00:00:00Z').getTime() - 200 * 86400000).toISOString().slice(0, 7);
   const items: It[] = [], errors: string[] = [];
-  await Promise.all(EUROSTAT_SERIES.map(async s => {
+  await Promise.all(EUROSTAT_SERIES.filter(s => !metrics || metrics.includes(s.met)).map(async s => {
     const t = EU.find(e => e.met === s.met);
     if (!t || t.ht === null || t.dt === null) { errors.push(`${s.met}: no live threshold`); return; }
     try {
@@ -3544,16 +3524,6 @@ Deno.serve(async (req) => {
 
     const persistHd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates,return=minimal' };
 
-    // One-off / repeatable historical repair of the US statistical channel.
-    // Re-read transcripts/PDFs with the fixed extractor and rescore them.
-    if (body.mode === 'repair-transcripts') {
-      const banks = bank === 'both' ? ['FED', 'ECB'] : [bank];
-      const out: Record<string, number> = {};
-      for (const b of banks) out[b] = await rescoreTranscripts(b, sbUrl, sbKey, aiKey, body.limit || 12, body.refs === true, body.stale === true);
-      return new Response(JSON.stringify({ mode: 'repair-transcripts', run_id: run.run_id, rescored: out }), {
-        headers: { ...CH, 'Content-Type': 'application/json' },
-      });
-    }
 
 
     // Read-only capability check for the document-signal control. No cache writes or scoring.
@@ -3566,12 +3536,22 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls', 'retag-relevance'].includes(body.mode)) {
+    if (['repair-transcripts', 'scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls', 'retag-relevance'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
         });
       }
+    }
+    // Re-read transcripts/PDFs with the fixed extractor and rescore them (writes scores: admin only, Dec 2026; it ran
+    // before the admin check, so anyone could start a rescore).
+    if (body.mode === 'repair-transcripts') {
+      const banks = bank === 'both' ? ['FED', 'ECB'] : [bank];
+      const out: Record<string, number> = {};
+      for (const b of banks) out[b] = await rescoreTranscripts(b, sbUrl, sbKey, aiKey, body.limit || 12, body.refs === true, body.stale === true);
+      return new Response(JSON.stringify({ mode: 'repair-transcripts', run_id: run.run_id, rescored: out }), {
+        headers: { ...CH, 'Content-Type': 'application/json' },
+      });
     }
     // Edge Signals text signals (statements, press conferences, minutes, Beige Book): computed and stored.
     //   { "mode": "text-signals" }
@@ -3741,7 +3721,29 @@ Deno.serve(async (req) => {
           status: 400, headers: { ...CH, 'Content-Type': 'application/json' },
         });
       }
-      const { items, errors } = fred ? { items: await backfillFred(fk!, from, to), errors: [] as string[] } : await backfillEurostat(from, to);
+      // metrics: only these series (Eurostat); gaps_only: leave out a release when the same series has a stored print within
+      // 45 days (fills what the live feed lost, e.g. euro-area GDP from June 2026, without doubling the prints it kept)
+      const metrics = Array.isArray(body.metrics) ? (body.metrics as unknown[]).map(String) : null;
+      const found = fred ? { items: await backfillFred(fk!, from, to), errors: [] as string[] } : await backfillEurostat(from, to, metrics);
+      let items = found.items;
+      const errors = found.errors;
+      let skippedNearStored = 0;
+      if (body.gaps_only === true && items.length) {
+        const bankOf = fred ? 'FED' : 'ECB';
+        const sinceD = new Date(new Date(from + 'T00:00:00Z').getTime() - 60 * 86400000).toISOString().slice(0, 10);
+        const stored: { stat_metric: string | null; item_date: string }[] = [];
+        for (let off = 0; off < 50000; off += 1000) {
+          const sr = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=stat_metric,item_date&bank=eq.${bankOf}&is_statistical=eq.true&item_date=gte.${sinceD}&order=item_date.asc,id.asc&offset=${off}&limit=1000`, { headers: persistHd });
+          if (!sr.ok) throw new Error('could not read stored releases: ' + sr.status);
+          const page: { stat_metric: string | null; item_date: string }[] = await sr.json();
+          stored.push(...page);
+          if (page.length < 1000) break;
+        }
+        const near = (m: string | null, d: string) => stored.some(x => x.stat_metric === m && Math.abs(Date.parse(x.item_date) - Date.parse(d)) <= 45 * 86400000);
+        const kept = items.filter(it => !near(it.stat_metric, it.item_date));
+        skippedNearStored = items.length - kept.length;
+        items = kept;
+      }
       const byMetric: Record<string, number> = {};
       for (const it of items) byMetric[it.stat_metric || '?'] = (byMetric[it.stat_metric || '?'] || 0) + 1;
       let saved = 0;
@@ -3763,7 +3765,7 @@ Deno.serve(async (req) => {
         }
       }
       return new Response(JSON.stringify({
-        mode: body.mode, from, to, apply, found: items.length, saved, by_metric: byMetric, errors,
+        mode: body.mode, from, to, apply, found: items.length, saved, by_metric: byMetric, errors, metrics, gaps_only: body.gaps_only === true, skipped_near_stored: skippedNearStored,
         first: items[0]?.item_date ?? null, last: items[items.length - 1]?.item_date ?? null,
         sample: items.slice(-3).map(it => ({ date: it.item_date, title: it.title, score: it.net_score })),
       }), { headers: { ...CH, 'Content-Type': 'application/json' } });

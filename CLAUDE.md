@@ -223,6 +223,12 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   publication dates (FRED_API_KEY), Admin runs 2017–2024; 'backfill-eurostat' = euro area 2017–2025 from Eurostat's
   database (_shared/eurostat-history.ts: the live feed's series and metric names, scored with the live EU thresholds;
   revised figures, approximate release dates, both noted in reasons). Live feeds cover from 2025 (US) / 2026 (euro area).
+  Eurostat's releases differ only in ?code=… (ec.europa.eu/eurostat/product?code=2-07122026-ap): canonicalUrl
+  (_shared/canonical-url.ts, shared by every duplicate check) keeps that code. Until Dec 2026 it dropped the query, so the
+  releases of one day in one scrape read as one document and only the first was kept: no euro-area GDP stored after
+  5 Jun 2026 (it shares its day with other releases). The feed lists ~20 releases, so the next scrape brings back the latest;
+  'backfill-eurostat' takes metrics (series) and gaps_only (leave out a release when that series has a stored print within
+  45 days): Admin "Euro-area GDP: fill 2026 gaps", run after a scrape.
 - FOMC minutes are dated when released (about three weeks after the meeting), the title keeps the meeting date:
   minutesReleaseDates() reads the date the Fed's calendar pages state, else minutesReleaseFallback() (+21 days).
   The live scraper takes its meetings from MEETINGS_2026. Stored rows from before are moved by mode 'redate-fomc-minutes'
@@ -299,7 +305,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
 - The AI remark search (MEMBER_SOURCE 'ai'/'both') recalls from memory and returned 2024 news with 2026
   dates; keep it off unless verified sources are required.
   ADMIN_EMAILS: comma-separated emails allowed to run maintenance modes.
-- sentiment-analysis has verify_jwt = false: any mode that writes data must check isAdminRequest().
+- sentiment-analysis has verify_jwt = false: any mode that writes data must check isAdminRequest(). Every mode but the
+  read-only 'text-signals-access' is in the admin list (tests/modes_test.ts checks it); 'repair-transcripts', which rescores
+  stored documents, ran before the check until Dec 2026.
 - sentiment-analysis refuses modes it does not know (_shared/modes.ts KNOWN_MODES, unknownModeError); only a request
   without a mode (or 'scrape') runs the scrape. Add every new mode to KNOWN_MODES (tests/modes_test.ts checks it).
   Before this guard an Admin button for a not-yet-deployed mode ran the old scrape instead. 'text-signals-access'
@@ -323,10 +331,11 @@ deno run --allow-read supabase/functions/_shared/tests/speaker_calibration_test.
 deno run --allow-read supabase/functions/_shared/tests/ecb_history_test.ts        (23/23)
 deno run --allow-read supabase/functions/_shared/tests/fed_history_test.ts        (20/20)
 deno run --allow-read supabase/functions/_shared/tests/eurostat_history_test.ts   (7/7)
-deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (7/7)
+deno run --allow-read supabase/functions/_shared/tests/modes_test.ts              (8/8)
 deno run --allow-read supabase/functions/_shared/tests/bis_history_test.ts        (15/15)
 deno run --allow-read supabase/functions/_shared/tests/fraser_history_test.ts     (11/11)
 deno run --allow-read supabase/functions/_shared/tests/reaction_function_test.ts  (13/13)
 deno run --allow-read supabase/functions/_shared/tests/taylor_rules_test.ts       (23/23)
 deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts       (24/24)
 deno run --allow-read supabase/functions/_shared/tests/retag_test.ts              (13/13)
+deno run --allow-read supabase/functions/_shared/tests/canonical_url_test.ts       (7/7)

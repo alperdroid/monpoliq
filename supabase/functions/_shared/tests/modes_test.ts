@@ -8,9 +8,12 @@ const src = await Deno.readTextFile(new URL('../../sentiment-analysis/index.ts',
 const handler = src.slice(src.indexOf('// ── Handler ──'));
 const dispatched = [...new Set([...handler.matchAll(/body\.mode === '([a-z-]+)'/g)].map(m => m[1]))];
 const missing = dispatched.filter(m => !(KNOWN_MODES as readonly string[]).includes(m));
-check('every mode the handler dispatches is known', missing.length === 0, missing.join(', '));
 const adminList = handler.match(/if \(\[([^\]]+)\]\.includes\(body\.mode\)\)/)?.[1] ?? '';
 const adminModes = [...adminList.matchAll(/'([a-z-]+)'/g)].map(m => m[1]);
+check('every mode the handler dispatches is known', missing.length === 0, missing.join(', '));
+check('every mode but the read-only access check is admin-gated (verify_jwt is off: modes write data)',
+  dispatched.filter(m => m !== 'text-signals-access' && !adminModes.includes(m)).length === 0,
+  dispatched.filter(m => m !== 'text-signals-access' && !adminModes.includes(m)).join(', '));
 check('every admin-gated mode is known', adminModes.length > 5 && adminModes.every(m => (KNOWN_MODES as readonly string[]).includes(m)), String(adminModes.length));
 check('every known mode is handled (or is the scrape)', KNOWN_MODES.every(m => m === 'scrape' || dispatched.includes(m)),
   KNOWN_MODES.filter(m => m !== 'scrape' && !dispatched.includes(m)).join(', '));
