@@ -176,7 +176,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   A "monetary…a" page counts as an FOMC statement only if it records the vote (isFomcStatementText), else a facility
   or strategy release would be read as a hold. It also reads Board members' testimony to Congress (/newsevents/<year>-
   testimony.htm, parseFedTestimonyPage; this year from the testimony feed, kept only when the page's speaker links a Board
-  biography: staff are left out), as "Name: Title", source 'Fed Testimony'. SEP tables are not backfilled; regional
+  biography: staff are left out), as "Name: Title", source 'Fed Testimony'. SEP tables are not backfilled (_shared/sep-tables.ts, Dec 2026, reads any SEP table 2017–2026 from the Fed's page, no AI:
+  the same layout every year, the previous SEP's medians on the same page; tests/sep_tables_test.ts; not yet wired into the
+  scrape, which still has Gemini read the table). Weight test (Dec 2026, all 38 SEPs 2017–2026, our model walk-forward):
+  today's SEP score and weight 0.3226; a bigger SEP weight (2×, 3× a statement) or a dot-heavier score (dots ×2 + the year
+  after; the dots alone) were all slightly worse, 0.3227–0.3244 (dots alone at 3×: t 2.17); regional
   presidents come from BIS (New York) and FRASER (below). Rows tagged backfill:fed-history. Former Board members are in
   the roster with since/until (since = joined the committee). Dec 2026: the 3 Mar 2020 (unscheduled) statement is not stored
   though the page is listed and passes isFomcStatementText: re-run 2020.
@@ -265,6 +269,12 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   the title decides, else the page text read again from the URL, the same verdict import gives). Operational ones go to 0
   with the old score in policy_dimensions.retag.previous. Dec 2026 preview: 75 scored rows leave the index (48 ECB, 27 FED),
   260 stay policy; our model's record 0.346 → 0.347 (no gain: a consistency fix).
+  Title test (Dec 2026, fixed in advance; rule: better in 2018–22 and 2023–26, t < −2): a policy-tagged communication whose
+  title names a macro-adjacent subject and no policy subject becomes macro-adjacent, whatever the body says (Cook's 11 Dec 2026
+  "Continuous Improvement in Financial Stability Analysis" counted at −0.29). T1, Layer 1's whole MACRO_ADJACENT list on the
+  title (166 scored rows): 0.3221 → 0.3204, t −1.63; T2, its first pattern only (financial stability, credit, bank lending,
+  housing, fiscal, debt, tariffs, trade, energy prices; 119 rows): 0.3209, t −2.06, both periods: passes narrowly, two variants
+  tried. Not applied: the owner's call.
 - Do not change weights, tiers, decay (communications), the 10% speaker cap or the policy anchor
   (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts). Exception decided by the owner, Nov 2026:
   the anchor half-life is 60 days (was 120) in BOTH files, the value that predicted decisions best walk-forward.
@@ -362,3 +372,4 @@ deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts     
 deno run --allow-read supabase/functions/_shared/tests/retag_test.ts              (13/13)
 deno run --allow-read supabase/functions/_shared/tests/canonical_url_test.ts       (7/7)
 deno run --allow-read supabase/functions/_shared/tests/misfiled_test.ts           (9/9)
+deno run --allow-read supabase/functions/_shared/tests/sep_tables_test.ts         (9/9)
