@@ -56,6 +56,7 @@ export const POLICY_ACTIONS: Record<string, { date: string; bps: number }[]> = {
     { date: '2026-03-18', bps: 0 }, { date: '2026-04-29', bps: 0 },
     { date: '2026-06-17', bps: 0 }, { date: '2026-07-29', bps: 0 },
     { date: '2026-09-16', bps: 25 }, { date: '2026-10-28', bps: 0 },
+    { date: '2026-12-09', bps: 25 },
   ],
   ECB: [
     { date: '2025-03-06', bps: -25 }, { date: '2025-04-17', bps: -25 },

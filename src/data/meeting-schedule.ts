@@ -39,7 +39,7 @@ export const CENTRAL_BANK_MEETINGS = ([
   { id: 'fed-2026-09-16', bank: 'FED', date: '2026-09-16', label: 'FOMC Sep 2026 — Hike to 3.75–4.00%', decision: 'Hike 25bps — Fed Funds Rate to 3.75–4.00%', bps: 25 },
   { id: 'fed-2026-10-28', bank: 'FED', date: '2026-10-28', label: 'FOMC Oct 2026 — Hold at 3.75–4.00%', decision: 'Hold — Fed Funds Rate at 3.75–4.00%', bps: 0 },
   { id: 'ecb-2026-10-29', bank: 'ECB', date: '2026-10-29', label: 'ECB Oct 2026 — Hold at 2.50%', decision: 'Hold — Deposit Facility Rate at 2.50%', bps: 0 },
-  { id: 'fed-2026-12-09', bank: 'FED', date: '2026-12-09', label: 'FOMC Dec 2026', decision: null },
+  { id: 'fed-2026-12-09', bank: 'FED', date: '2026-12-09', label: 'FOMC Dec 2026 — Hike to 4.00–4.25%', decision: 'Hike 25bps — Fed Funds Rate to 4.00–4.25%', bps: 25 },
   { id: 'ecb-2026-12-17', bank: 'ECB', date: '2026-12-17', label: 'ECB Dec 2026', decision: null },
   // 2027 (official calendars; FOMC dates are tentative until confirmed at the preceding meeting)
   { id: 'fed-2027-01-27', bank: 'FED', date: '2027-01-27', label: 'FOMC Jan 2027', decision: null },
