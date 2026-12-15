@@ -189,7 +189,10 @@ function DimensionGuide() {
         <p className="text-[12px] font-semibold pt-1">Exceptions</p>
         <p className="text-[12px] text-muted-foreground leading-snug">
           Summary of Economic Projections documents are tables of numbers, not prose: they are scored by comparing
-          the new projections with the previous ones, with an AI model used to read the tables. Some member remarks
+          the new median projections and dots with the previous ones, read from the Fed&rsquo;s own table (no AI), with the
+          dots counted twice and the year after next added; an SEP counts as two statements. Speeches whose title is about
+          financial stability, credit, fiscal policy, debt or trade and names no policy subject are left out of the index,
+          as are research and structural talks. Some member remarks
           are found by an AI search; their text is a summary, marked as such, and scored by the same fixed method.
           Surveys (bank lending, loan officer, consumer expectations) report banks&rsquo;, firms&rsquo; or households&rsquo;
           own conditions, so they are treated as data rather than as central bank communication.
@@ -379,7 +382,7 @@ export function ScoringMethodology({ allItems }: { allItems: SentimentItem[] }) 
           <div>1. sentence: rulebook label (+1 / 0 / −1) and model probabilities p_hawk, p_dove</div>
           <div>2. document z = ½·[(Σlabels + 8·μ_lex)/(n+8) − μ_lex]/σ_lex + ½·[(Σ(p_hawk−p_dove) + 8·μ_lin)/(n+8) − μ_lin]/σ_lin</div>
           <div>3. item score = clamp(z / 2.5, −1, +1); neutral inside ±0.10 · dimensions IP, PS, GL in [−1, +1]; composite = 0.45·IP + 0.40·PS + 0.15·GL (display)</div>
-          <div>4. item weight = 2^(−age/half-life) × document tier (T1 1.0 / T2 0.7 / T3 0.4 / T4 0.1), any non-chair speaker capped at 10% of total weight</div>
+          <div>4. item weight = 2^(−age/half-life) × document tier (T1 1.0 / T2 0.7 / T3 0.4 / T4 0.1; the SEP 2.0), any non-chair speaker capped at 10% of total weight</div>
           <div>5. published aggregate = α·text + (1−α)·statistics, α from channel freshness (0.35–0.85); the rate moves themselves are not part of it</div>
         </div>
       )}

@@ -27,7 +27,7 @@ for (const [doc, text] of [[bowman, words('Inflation remains above our goal.', 6
 
 const src = await Deno.readTextFile(new URL('../../sentiment-analysis/index.ts', import.meta.url));
 const mode = src.slice(src.indexOf('async function retagRelevance'), src.indexOf('async function restoreStatLevels'));
-check('the mode is known and admin-only', (KNOWN_MODES as readonly string[]).includes('retag-relevance') && /'record-edge-calls', 'retag-relevance'\]\.includes\(body\.mode\)/.test(src));
+check('the mode is known and admin-only', (KNOWN_MODES as readonly string[]).includes('retag-relevance') && /\[[^\]]*'retag-relevance'[^\]]*\]\.includes\(body\.mode\)/.test(src));
 check('it reads only untagged communications', /is_statistical=eq\.false&policy_dimensions->>relevance=is\.null/.test(mode));
 check('it writes only with apply', /if \(!apply\) continue;/.test(mode));
 check('operational rows go to 0 with the old score kept', /previous: \{ net_score: score/.test(mode) && /net_score: 0, label: 'neutral'/.test(mode));

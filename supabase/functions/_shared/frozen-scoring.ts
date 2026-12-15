@@ -9,7 +9,7 @@
 //   frozen       frozen scorer sets net_score; Gemini still runs for the three
 //                sub-dimensions, the narrative reasoning, and as a third opinion.
 //   frozen-only  frozen scorer only; no Gemini call for SCORING. (Gemini may still be used
-//                elsewhere for scraping, and SEP projections keep their Gemini path.)
+//                elsewhere for scraping; SEP projections are read from the Fed's tables, no AI.)
 //
 // Nothing downstream changes: the result keeps the AIScore shape, so relevance
 // filtering (Layer 1) and speaker calibration / tiers / decay / speaker cap /

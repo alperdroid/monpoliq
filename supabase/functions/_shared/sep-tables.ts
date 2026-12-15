@@ -4,7 +4,7 @@
 // unemployment, PCE inflation, core PCE inflation, federal funds rate = the median of the dot plot) the medians and, on the
 // next row, the previous SEP's medians ("September projection"). So one page gives both the new and the previous medians,
 // and the change between them is read straight from the Fed's numbers (Dec 2026: before this, Gemini read the table and the
-// previous SEP had to be stored; SEP history before Dec 2025 was never stored).
+// previous SEP had to be stored; no SEP before Mar 2025 was stored).
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type SepVariable = 'gdp' | 'unemployment' | 'pce' | 'core_pce' | 'fed_funds';
@@ -18,6 +18,19 @@ export interface SepTable {
 }
 
 export const sepTableUrl = (d8: string) => `https://www.federalreserve.gov/monetarypolicy/fomcprojtabl${d8}.htm`;
+/** Every address the Fed has used for the table: fomcprojtabl…, and once fomcprojtable… (16 Mar 2022). */
+export const sepTableUrls = (d8: string) => [sepTableUrl(d8), `https://www.federalreserve.gov/monetarypolicy/fomcprojtable${d8}.htm`];
+/** SEP meeting dates (YYYYMMDD) linked from a calendar page (fomccalendars.htm links the tables from 2021). */
+export const sepDatesFrom = (html: string) => [...new Set([...html.matchAll(/fomcprojtable?(\d{8})\.htm/g)].map(m => m[1]))].sort();
+/** The stored row's title, as the live scrape writes it. */
+export const sepTitle = (d8: string) => `FOMC Summary of Economic Projections — ${d8.slice(4, 6)}/${d8.slice(6, 8)}/${d8.slice(0, 4)}`;
+/** YYYYMMDD of a stored SEP row's title ("… — 12/09/2026"). */
+export function sepDate8(title: string): string | null {
+  const m = title.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  return m ? m[3] + m[1] + m[2] : null;
+}
+/** The SEP months: projections are published at the March, June, September and December meetings. */
+export const isSepMonth = (d8: string) => ['03', '06', '09', '12'].includes(d8.slice(4, 6));
 
 const ROW_OF: [RegExp, SepVariable][] = [
   [/^change in real gdp/i, 'gdp'], [/^unemployment rate/i, 'unemployment'], [/^pce inflation/i, 'pce'],
@@ -112,3 +125,15 @@ export function scoreSepDeltas(deltas: SepDelta[]): { score: number; label: stri
   const score = Math.max(-1, Math.min(1, Math.round((sum / weight) * 1000) / 1000));
   return { score, label: score > 0.05 ? 'hawkish' : score < -0.05 ? 'dovish' : 'neutral', reasons: reasons.length ? reasons : ['Minimal changes from previous SEP'] };
 }
+
+/**
+ * How the SEP is scored (owner, Dec 2026, "moderate"): the dot plot counts twice against the economic projections and
+ * the dot for the year after next is added. Walk-forward over all 38 SEPs 2017–2026 our model went 0.3226 → 0.3232
+ * (t 1.19, within noise); the owner wanted more weight on the dots and projections. Changing this changes every SEP score:
+ * bump SEP_SCORE_VERSION so the scrape re-scores the stored rows (runSepScoring).
+ */
+export const SEP_SCORE_OPTIONS: SepScoreOptions = { dotWeight: 2, yearAfter: true };
+export const SEP_SCORE_VERSION = 'sep-table-v1:dots2+year-after';
+
+/** The published score of one SEP. */
+export const scoreSepTable = (t: SepTable) => scoreSepDeltas(sepDeltas(t, SEP_SCORE_OPTIONS));

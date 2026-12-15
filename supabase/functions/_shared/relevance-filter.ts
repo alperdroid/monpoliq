@@ -24,7 +24,7 @@ export interface RelevanceVerdict {
 }
 
 // Hard operational / administrative markers — never monetary policy signals.
-const OPERATIONAL = [
+export const OPERATIONAL = [
   /digital euro|digital dollar|central bank digital/i,
   /payment(s)? system|target2|t2s|tips|instant payment|sepa|fedwire|fednow|check clearing/i,
   /banknote|coin|counterfeit|currency circulation|cash cycle/i,
@@ -39,7 +39,7 @@ const OPERATIONAL = [
 ];
 
 // Policy substance markers — these always get the full pipeline.
-const POLICY = [
+export const POLICY = [
   /monetary policy|policy (stance|decision|statement|rate)|interest rate|rate (cut|hike|path|decision)/i,
   /inflation|disinflation|price stability|hicp|cpi|pce|wage growth/i,
   /fomc|governing council|deposit facility|federal funds|refinancing operation/i,
@@ -50,10 +50,29 @@ const POLICY = [
 ];
 
 // Between the two: economics-adjacent content that can carry a read-through.
-const MACRO_ADJACENT = [
+export const MACRO_ADJACENT = [
   /financial stability|credit|bank lending|housing market|fiscal|debt|tariff|trade|energy pric/i,
   /productivity|competitiveness|euro area economy|us economy|global outlook|geopolitic/i,
 ];
+
+/** A title without its speaker: "Name: Title" and the Fed Board's "Surname, Title". */
+export const titleBody = (t: string) =>
+  /^[^:]{3,60}:\s+/.test(t) ? t.replace(/^[^:]{3,60}:\s+/, '') : /^[A-Z][\p{L}'-]+,\s+/u.test(t) ? t.replace(/^[A-Z][\p{L}'-]+,\s+/u, '') : t;
+
+/**
+ * Title rule ("T2", owner, Dec 2026): a communication whose title names a financial-stability, credit, bank-lending,
+ * housing, fiscal, debt, tariff, trade or energy-price subject (MACRO_ADJACENT's first pattern) and no policy or
+ * operational subject is left out of the index, whatever its body says (Cook's 11 Dec 2026 "Continuous Improvement in
+ * Financial Stability Analysis" had counted at −0.29: its body mentions inflation, so Layer 1 tagged it policy). Fixed in
+ * advance and tested walk-forward 2018–2026: our model 0.3221 → 0.3209 Brier, better in 2018–22 and 2023–26, t −2.06
+ * (the whole MACRO_ADJACENT list, the other variant tried, did not pass). Applied where the index decides what counts
+ * (countsInIndex in both scoring-weights files; src/lib/scoring-weights.ts carries a copy of these patterns, kept equal by
+ * src/test/index-relevance.test.ts), not to the stored tag, so the frozen edge models read the tags as before.
+ */
+export function titleNamesMacroSubject(title: string): boolean {
+  const t = titleBody(title || '');
+  return MACRO_ADJACENT[0].test(t) && !POLICY.some(p => p.test(t)) && !OPERATIONAL.some(p => p.test(t));
+}
 
 export function classifyRelevance(doc: Classifiable): RelevanceVerdict {
   const hay = `${doc.title || ''} ${doc.source || ''}`;

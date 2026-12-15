@@ -4,6 +4,8 @@
 // Mirrored on the client in src/lib/scoring-weights.ts — keep both in sync.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { titleNamesMacroSubject } from './relevance-filter.ts';
+
 export interface WeightableItem {
   bank: string;
   source: string;
@@ -33,7 +35,21 @@ const relevanceOf = (i: WeightableItem) => i.relevance ?? (i.policy_dimensions?.
  * blendedAggregate so every reader of the index agrees.
  */
 export const NOT_RATE_SETTERS = ['ECB Blog'];
-export const countsInIndex = (i: WeightableItem) => relevanceOf(i) !== 'macro-adjacent' && !NOT_RATE_SETTERS.includes(i.source);
+export const countsInIndex = (i: WeightableItem) => relevanceOf(i) !== 'macro-adjacent' && !NOT_RATE_SETTERS.includes(i.source)
+  && (i.is_statistical || !macroTitle(i.title || ''));
+
+/** Title rule T2 (owner, Dec 2026; relevance-filter.ts titleNamesMacroSubject): a title on financial stability, credit,
+ *  housing, fiscal policy, debt, trade or energy prices with no policy subject leaves the index. Memoised per title. */
+const macroTitleSeen = new Map<string, boolean>();
+function macroTitle(title: string): boolean {
+  let v = macroTitleSeen.get(title);
+  if (v === undefined) {
+    if (macroTitleSeen.size > 50000) macroTitleSeen.clear();
+    v = titleNamesMacroSubject(title);
+    macroTitleSeen.set(title, v);
+  }
+  return v;
+}
 
 // Verified policy meeting calendar (decision dates) — mirrors src/data/meeting-schedule.ts.
 // (Name kept for its callers; it covers 2025-12 through 2027.)
@@ -151,6 +167,18 @@ export function tierMultiplier(source: string, title: string): number {
   return TIER_MULTIPLIER[documentTier(source, title)];
 }
 
+/**
+ * The SEP counts as two statements (owner, Dec 2026, "moderate", with its dot-heavier score: SEP_SCORE_OPTIONS in
+ * sep-tables.ts). Walk-forward over all 38 SEPs 2017–2026: our model 0.3226 → 0.3232 Brier (t 1.19, within noise).
+ */
+export const SEP_WEIGHT = 2;
+const SEP_DOC = /fomc sep|summary of economic projections/i;
+
+/** A communication's document weight: its tier's multiplier, ×SEP_WEIGHT for the SEP. */
+export function documentWeight(source: string, title: string): number {
+  return tierMultiplier(source, title) * (SEP_DOC.test(`${source} ${title}`) ? SEP_WEIGHT : 1);
+}
+
 /** Full Layer-3 weight for one item. */
 export function itemWeight(it: WeightableItem, halfLifeDays: number, now: Date = new Date()): number {
   const decay = decayWeight(it.item_date, halfLifeDays, now);
@@ -159,7 +187,7 @@ export function itemWeight(it: WeightableItem, halfLifeDays: number, now: Date =
     const w = it.stat_weight && it.stat_weight > 0 ? Math.min(3, it.stat_weight) / 2 : 0.5;
     return decay * w;
   }
-  return decay * tierMultiplier(it.source || '', it.title || '');
+  return decay * documentWeight(it.source || '', it.title || '');
 }
 
 export function sentimentLabel(avg: number): string {

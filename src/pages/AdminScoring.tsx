@@ -212,6 +212,22 @@ export default function AdminScoring() {
     } catch (e) { setMfErr((e as Error).message); }
     setMfBusy(false);
   };
+  // SEP history: every SEP since 2017 read and scored from the Fed's own tables (no AI)
+  const [spApply, setSpApply] = useState(false);
+  const [spConfirm, setSpConfirm] = useState(false);
+  const [spBusy, setSpBusy] = useState(false);
+  const [spResult, setSpResult] = useState<Record<string, unknown> | null>(null);
+  const [spErr, setSpErr] = useState<string | null>(null);
+  const runSepHistory = async () => {
+    setSpConfirm(false); setSpBusy(true); setSpErr(null); setSpResult(null);
+    try {
+      await ensureBackendMode('backfill-sep-history');
+      const { data, error } = await supabase.functions.invoke('sentiment-analysis', { body: { mode: 'backfill-sep-history', apply: spApply } });
+      if (error || data?.error) throw new Error(await functionError(error, data));
+      setSpResult(data ?? null);
+    } catch (e) { setSpErr((e as Error).message); }
+    setSpBusy(false);
+  };
   // Layer 1 tags for communications stored before Layer 1 existed
   const [rtApply, setRtApply] = useState(false);
   const [rtConfirm, setRtConfirm] = useState(false);
@@ -724,6 +740,35 @@ export default function AdminScoring() {
         {mfErr && <p className="text-xs text-destructive">{mfErr}</p>}
       </section>
 
+      {/* SEP history from the Fed's tables */}
+      <section className="rounded-xl border border-border bg-card p-4 space-y-3">
+        <h2 className="text-sm font-semibold">SEP history: projections and dot plots since 2017</h2>
+        <p className="text-xs text-muted-foreground leading-snug">
+          Each Summary of Economic Projections is scored from the Fed&rsquo;s own table, no AI: the change in the median
+          projections and dots from the previous SEP, with the dots counted twice and the year after next added. Only SEPs since
+          March 2025 are stored; this adds the ones from 2017 on, so the index history has them too. Unchecked: lists them with
+          their scores. Checked: stores them.
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={spApply} disabled={spBusy} onCheckedChange={v => setSpApply(v === true)} />
+            Apply (store them)
+          </label>
+          <Button size="sm" disabled={spBusy} onClick={() => (spApply ? setSpConfirm(true) : runSepHistory())}>{spBusy ? 'Running…' : 'Run'}</Button>
+        </div>
+        {spResult && (
+          <div className="space-y-1 text-xs font-mono">
+            <p>{String(spResult.meetings)} SEP meetings · {String(spResult.to_add)} to add{spResult.apply ? ` · stored ${String(spResult.saved)}` : ' · dry run'}</p>
+            {((spResult.notes as string[]) ?? []).map((n, i) => <p key={`n${i}`} className="text-muted-foreground">{n}</p>)}
+            {((spResult.rows as Record<string, unknown>[]) ?? []).map((r, i) => (
+              <p key={i}>{String(r.date)} {r.score != null ? `${Number(r.score) > 0 ? '+' : ''}${String(r.score)}` : ''} {String(r.status)}
+                {Array.isArray(r.reasons) && r.reasons.length ? ` · ${(r.reasons as string[]).join(', ')}` : ''}</p>
+            ))}
+          </div>
+        )}
+        {spErr && <p className="text-xs text-destructive">{spErr}</p>}
+      </section>
+
       {/* Layer 1 tags for rows stored before Layer 1 existed */}
       <section className="rounded-xl border border-border bg-card p-4 space-y-3">
         <h2 className="text-sm font-semibold">Relevance tags: communications stored before tagging</h2>
@@ -1093,6 +1138,22 @@ export default function AdminScoring() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={runMisfiled}>Write</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={spConfirm} onOpenChange={setSpConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Store the SEP history?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The listed SEPs (2017 on, not stored yet) are added as FOMC communications with their table scores, so they count in
+              the Fed index and its history. SEPs already stored are left alone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={runSepHistory}>Write</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

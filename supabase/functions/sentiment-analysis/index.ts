@@ -43,6 +43,9 @@ import {
 } from '../_shared/fed-history.ts';
 import { speechTwins, twinKey, bodyKey, speechParts, urlCopies } from '../_shared/speech-twins.ts';
 import { canonicalUrl } from '../_shared/canonical-url.ts';
+import {
+  parseSepTable, scoreSepTable, sepTableUrls, sepDatesFrom, sepTitle, sepDate8, isSepMonth, SEP_SCORE_VERSION, type SepTable,
+} from '../_shared/sep-tables.ts';
 import { bisArchiveTargets, REGIONAL_FED_TARGETS, feedLinks, speechLinks, linkDate, dateRange, type ProbeTarget } from '../_shared/source-probe.ts';
 import {
   REMARK_SOURCES, GDELT_WINDOW_DAYS, remarkSurname, verifyArticle, gdeltUrl, parseGdelt, rankCandidates, daysBetween,
@@ -824,9 +827,9 @@ async function scoreWithAI(
   source?: string,
 ): Promise<AIScore> {
   const mode = scorerMode();
-  // SEP documents are projection tables, not prose: they keep the Gemini path
-  // (and are later overwritten by the SEP delta scoring, which also uses Gemini to read the tables).
-  if (isSepDoc(title, source || '') && apiKey) return await scoreWithGemini(title, text, bank, apiKey, source);
+  // SEP documents are projection tables, not prose: stored at 0 here and scored from the Fed's table by runSepScoring
+  // (_shared/sep-tables.ts, no AI) before the index is stored.
+  if (isSepDoc(title, source || '')) return { score: 0, label: 'neutral', reasoning: 'scored from the SEP table (runSepScoring)' };
   if (!apiKey && mode !== 'frozen-only') {
     // no Gemini key: fall back to the deterministic scorer rather than skip the document
     return await scoreCombined(text, async () => ({ score: 0, label: 'neutral', reasoning: 'no ai key' }), 'frozen-only',
@@ -1077,195 +1080,132 @@ async function scoreBatchWithAI(
   return results;
 }
 
-// ══════════════════════════════════════════════════════════════
-// ── SEP DELTA SCORING — Compare projections between meetings ──
-// ══════════════════════════════════════════════════════════════
+// ── SEP SCORING — the Fed's own projection table, no AI (_shared/sep-tables.ts) ──
+// Each SEP page gives the new medians and, on the next row, the previous SEP's: the score is the change between them
+// (SEP_SCORE_OPTIONS: the dots count twice, plus the year after next). Until Dec 2026 Gemini read the table.
 
-interface SEPProjections {
-  gdp_current: number | null;
-  gdp_next: number | null;
-  unemployment_current: number | null;
-  unemployment_next: number | null;
-  pce_current: number | null;
-  pce_next: number | null;
-  core_pce_current: number | null;
-  core_pce_next: number | null;
-  fed_funds_current: number | null;
-  fed_funds_next: number | null;
-  fed_funds_longer_run: number | null;
-}
-
-const SEP_EXTRACTION_PROMPT = `You are an expert at reading FOMC Summary of Economic Projections (SEP) tables.
-
-Extract the MEDIAN projections from this SEP document. The document contains tables with projections for:
-- Change in real GDP (%)
-- Unemployment rate (%)
-- PCE inflation (%)
-- Core PCE inflation (%)
-- Federal funds rate (%)
-
-For each variable, extract the median value for:
-- "current_year" = the year the meeting is in
-- "next_year" = the following year
-- "longer_run" = only for federal funds rate
-
-IMPORTANT: Look for the MEDIAN row in each table. The median is typically the middle value.
-If the text is garbled or you cannot reliably extract numbers, use null.
-
-Respond with ONLY a JSON object (no markdown):
-{
-  "gdp_current": <number or null>,
-  "gdp_next": <number or null>,
-  "unemployment_current": <number or null>,
-  "unemployment_next": <number or null>,
-  "pce_current": <number or null>,
-  "pce_next": <number or null>,
-  "core_pce_current": <number or null>,
-  "core_pce_next": <number or null>,
-  "fed_funds_current": <number or null>,
-  "fed_funds_next": <number or null>,
-  "fed_funds_longer_run": <number or null>
-}`;
-
-async function extractSEPProjections(text: string, meetingDate: string, apiKey: string): Promise<SEPProjections | null> {
-  if (!apiKey) return null;
-  try {
-    const truncated = text.length > 8000 ? text.slice(0, 8000) : text;
-    const resp = await aiChatCompletions({
-        model: 'google/gemini-2.5-flash',
-        messages: [
-          { role: 'system', content: SEP_EXTRACTION_PROMPT },
-          { role: 'user', content: `Meeting date: ${meetingDate}\n\nSEP Document:\n${truncated}` },
-        ],
-      });
-    if (!resp.ok) { console.error('SEP extraction AI failed:', resp.status); return null; }
-    const data = await resp.json();
-    let content = data.choices?.[0]?.message?.content || '';
-    content = content.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-    const parsed = JSON.parse(content);
-    const values = [parsed.gdp_current, parsed.unemployment_current, parsed.pce_current, parsed.core_pce_current, parsed.fed_funds_current];
-    const nonNull = values.filter((v: any) => v !== null && v !== undefined);
-    if (nonNull.length < 2) { console.log('SEP extraction got too few values (' + nonNull.length + '), skipping'); return null; }
-    console.log('SEP projections extracted for ' + meetingDate + ': GDP=' + parsed.gdp_current + ', UE=' + parsed.unemployment_current + ', PCE=' + parsed.pce_current + ', CorePCE=' + parsed.core_pce_current + ', FFR=' + parsed.fed_funds_current);
-    return parsed as SEPProjections;
-  } catch (e) { console.error('SEP extraction error:', e); return null; }
-}
-
-function scoreSEPDelta(current: SEPProjections, previous: SEPProjections): { score: number; label: string; reasons: string[] } {
-  const deltas: { name: string; delta: number; direction: string; weight: number }[] = [];
-  if (current.gdp_current != null && previous.gdp_current != null) deltas.push({ name: 'GDP current yr', delta: current.gdp_current - previous.gdp_current, direction: 'hh', weight: 2 });
-  if (current.gdp_next != null && previous.gdp_next != null) deltas.push({ name: 'GDP next yr', delta: current.gdp_next - previous.gdp_next, direction: 'hh', weight: 1.5 });
-  if (current.unemployment_current != null && previous.unemployment_current != null) deltas.push({ name: 'UE current yr', delta: current.unemployment_current - previous.unemployment_current, direction: 'lh', weight: 2 });
-  if (current.unemployment_next != null && previous.unemployment_next != null) deltas.push({ name: 'UE next yr', delta: current.unemployment_next - previous.unemployment_next, direction: 'lh', weight: 1.5 });
-  if (current.pce_current != null && previous.pce_current != null) deltas.push({ name: 'PCE current yr', delta: current.pce_current - previous.pce_current, direction: 'hh', weight: 3 });
-  if (current.pce_next != null && previous.pce_next != null) deltas.push({ name: 'PCE next yr', delta: current.pce_next - previous.pce_next, direction: 'hh', weight: 2 });
-  if (current.core_pce_current != null && previous.core_pce_current != null) deltas.push({ name: 'Core PCE current yr', delta: current.core_pce_current - previous.core_pce_current, direction: 'hh', weight: 3.5 });
-  if (current.core_pce_next != null && previous.core_pce_next != null) deltas.push({ name: 'Core PCE next yr', delta: current.core_pce_next - previous.core_pce_next, direction: 'hh', weight: 2.5 });
-  if (current.fed_funds_current != null && previous.fed_funds_current != null) deltas.push({ name: 'FFR current yr', delta: current.fed_funds_current - previous.fed_funds_current, direction: 'hh', weight: 3 });
-  if (current.fed_funds_next != null && previous.fed_funds_next != null) deltas.push({ name: 'FFR next yr', delta: current.fed_funds_next - previous.fed_funds_next, direction: 'hh', weight: 2.5 });
-  if (current.fed_funds_longer_run != null && previous.fed_funds_longer_run != null) deltas.push({ name: 'FFR longer-run', delta: current.fed_funds_longer_run - previous.fed_funds_longer_run, direction: 'hh', weight: 2 });
-
-  if (deltas.length === 0) return { score: 0, label: 'neutral', reasons: ['No comparable projections found'] };
-
-  let weightedSum = 0, totalWeight = 0;
-  const reasons: string[] = [];
-  for (const d of deltas) {
-    let rawSignal = d.delta / 0.3; // 0.3pp normalizer
-    if (d.direction === 'lh') rawSignal = -rawSignal;
-    rawSignal = Math.max(-1, Math.min(1, rawSignal));
-    weightedSum += rawSignal * d.weight;
-    totalWeight += d.weight;
-    if (Math.abs(d.delta) >= 0.05) {
-      const dir = (d.direction === 'hh' ? (d.delta > 0 ? '↑hawk' : '↓dove') : (d.delta > 0 ? '↓dove' : '↑hawk'));
-      reasons.push(`${d.name}: ${d.delta > 0 ? '+' : ''}${d.delta.toFixed(1)}pp ${dir}`);
-    }
+/** The SEP table of a meeting (YYYYMMDD) from the Fed's page, under either address it has used. */
+async function fetchSepTable(d8: string): Promise<{ table: SepTable; url: string; words: number } | null> {
+  for (const url of sepTableUrls(d8)) {
+    const r = await sf(url, 15000);
+    if (!r || !r.ok) continue;
+    const html = await r.text();
+    const table = parseSepTable(html);
+    if (table) return { table, url, words: extractText(html).split(/\s+/).length };
   }
-  const score = Math.round((weightedSum / totalWeight) * 1000) / 1000;
-  const clampedScore = Math.max(-1, Math.min(1, score));
-  const label = clampedScore > 0.05 ? 'hawkish' : clampedScore < -0.05 ? 'dovish' : 'neutral';
-  if (reasons.length === 0) reasons.push('Minimal changes from previous SEP');
-  return { score: clampedScore, label, reasons };
+  return null;
 }
 
-async function runSEPDeltaScoring(sbUrl: string, sbKey: string, apiKey: string): Promise<{ updated: number }> {
+/** The SEP row's score fields; reasons keep the row's tags (layer1:, backfill:). */
+function sepScoreFields(table: SepTable, oldReasons: string[] | null) {
+  const r = scoreSepTable(table);
+  return {
+    net_score: r.score, label: r.label,
+    hawk_pts: r.score > 0 ? Math.round(Math.abs(r.score) * 10) : 0,
+    dove_pts: r.score < 0 ? Math.round(Math.abs(r.score) * 10) : 0,
+    reasons: [...r.reasons.map(x => 'sep_delta:' + x), ...(oldReasons || []).filter(x => /^(layer1|backfill):/.test(x))],
+  };
+}
+
+/**
+ * Scores every stored SEP from its table. A table read once is kept in policy_dimensions.sep_table, so later runs only
+ * re-score it (a new SEP_SCORE_VERSION re-scores them all); a row is written only when its score or reasons change.
+ */
+async function runSepScoring(sbUrl: string, sbKey: string): Promise<{ sep: number; updated: number; unread: string[] }> {
+  const hd = { 'Authorization': `Bearer ${sbKey}`, 'apikey': sbKey };
   const resp = await fetch(
-    `${sbUrl}/rest/v1/sentiment_items?select=id,title,item_date,net_score,policy_dimensions,reasons&source=eq.FOMC SEP&order=item_date.asc&limit=50`,
-    { headers: { 'Authorization': `Bearer ${sbKey}`, 'apikey': sbKey } }
+    `${sbUrl}/rest/v1/sentiment_items?select=id,title,item_date,net_score,reasons,policy_dimensions&bank=eq.FED&source=eq.FOMC%20SEP&order=item_date.asc&limit=500`,
+    { headers: hd },
   );
-  if (!resp.ok) return { updated: 0 };
-  const sepItems = await resp.json();
-  if (!sepItems || sepItems.length === 0) return { updated: 0 };
-  console.log('SEP delta scoring: ' + sepItems.length + ' SEP items found');
-
-  let extractCount = 0;
-  for (const item of sepItems) {
-    const dims = item.policy_dimensions;
-    if (dims && dims.sep_projections && Object.values(dims.sep_projections).some((v: any) => v !== null)) continue;
-    const dateMatch = item.title.match(/(\d{2})\/(\d{2})\/(\d{4})/);
-    if (!dateMatch) continue;
-    const dateStr = dateMatch[3] + dateMatch[1] + dateMatch[2];
-
-    let sepText = '';
-    const sepHtmlUrl = 'https://www.federalreserve.gov/monetarypolicy/fomcprojtabl' + dateStr + '.htm';
-    const htmlResp = await sf(sepHtmlUrl, 12000);
-    if (htmlResp && htmlResp.ok) {
-      const html = await htmlResp.text();
-      if (!html.toLowerCase().includes('page not found') && html.length > 1000) sepText = extractText(html);
-    }
-    if (sepText.length < 500) {
-      const pdfUrl = 'https://www.federalreserve.gov/monetarypolicy/files/fomcprojtabl' + dateStr + '.pdf';
-      const pdfResp = await sf(pdfUrl, 15000);
-      if (pdfResp && pdfResp.ok) {
-        const ct = pdfResp.headers.get('content-type') || '';
-        if (ct.includes('pdf')) {
-          const buf = await pdfResp.arrayBuffer();
-          const decoder = new TextDecoder('latin1');
-          const raw = decoder.decode(new Uint8Array(buf));
-          const parenRe = /\(([^)]*)\)/g; let pm;
-          while ((pm = parenRe.exec(raw)) !== null) {
-            const t = pm[1].replace(/\\n/g, '\n').replace(/\\\(/g, '(').replace(/\\\)/g, ')');
-            if (t.length > 1) sepText += t + ' ';
-          }
-          sepText = sepText.replace(/\s+/g, ' ').trim();
-        }
-      }
-    }
-    if (sepText.length < 200) continue;
-    const projections = await extractSEPProjections(sepText, item.item_date, apiKey);
-    if (!projections) continue;
-    const newDims = { ...(dims || {}), sep_projections: projections };
-    await fetch(sbUrl + '/rest/v1/sentiment_items?id=eq.' + item.id, {
-      method: 'PATCH',
-      headers: { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ policy_dimensions: newDims }),
-    });
-    item.policy_dimensions = newDims;
-    extractCount++;
-    await new Promise(r => setTimeout(r, 1000));
-  }
-  console.log('SEP projections extracted for ' + extractCount + ' items');
-
+  if (!resp.ok) return { sep: 0, updated: 0, unread: [] };
+  const rows: { id: string; title: string; item_date: string; net_score: number; reasons: string[] | null; policy_dimensions: Record<string, any> | null }[] = await resp.json();
   let updated = 0;
-  for (let i = 1; i < sepItems.length; i++) {
-    const current = sepItems[i], previous = sepItems[i - 1];
-    const currProj = current.policy_dimensions?.sep_projections;
-    const prevProj = previous.policy_dimensions?.sep_projections;
-    if (!currProj || !prevProj) continue;
-    const deltaResult = scoreSEPDelta(currProj, prevProj);
-    console.log('SEP delta ' + current.item_date + ' vs ' + previous.item_date + ': score=' + deltaResult.score + ' (' + deltaResult.label + ') — ' + deltaResult.reasons.join(', '));
-    const updateResp = await fetch(sbUrl + '/rest/v1/sentiment_items?id=eq.' + current.id, {
-      method: 'PATCH',
-      headers: { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        net_score: deltaResult.score, label: deltaResult.label,
-        hawk_pts: deltaResult.score > 0 ? Math.round(Math.abs(deltaResult.score) * 10) : 0,
-        dove_pts: deltaResult.score < 0 ? Math.round(Math.abs(deltaResult.score) * 10) : 0,
-        reasons: deltaResult.reasons.map(r => 'sep_delta:' + r),
-      }),
+  const unread: string[] = [];
+  for (const row of rows) {
+    const dims = row.policy_dimensions || {};
+    let table: SepTable | null = dims.sep_table?.columns ? dims.sep_table as SepTable : null;
+    if (!table) {
+      const d8 = sepDate8(row.title || '');
+      table = d8 ? (await fetchSepTable(d8))?.table ?? null : null;
+      if (!table) { unread.push(row.item_date); continue; }
+    }
+    const f = sepScoreFields(table, row.reasons);
+    if (dims.sep_table && dims.sep_score === SEP_SCORE_VERSION && Math.abs(Number(row.net_score) - f.net_score) < 1e-9
+      && JSON.stringify(row.reasons || []) === JSON.stringify(f.reasons)) continue;
+    const { sep_projections: _aiRead, ...rest } = dims;   // the AI's old read of the table
+    const p = await fetch(`${sbUrl}/rest/v1/sentiment_items?id=eq.${row.id}`, {
+      method: 'PATCH', headers: { ...hd, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...f, policy_dimensions: { ...rest, sep_table: table, sep_score: SEP_SCORE_VERSION } }),
     });
-    if (updateResp.ok) updated++;
+    if (p.ok) { updated++; console.log(`SEP ${row.item_date}: ${row.net_score} -> ${f.net_score} (${f.reasons.join(', ')})`); }
   }
-  return { updated };
+  return { sep: rows.length, updated, unread };
+}
+
+/**
+ * SEP history (admin; dry run unless apply): every SEP since 2017 not stored yet, read and scored from its table. Meetings
+ * from the historical pages (to 2020) and the calendars page; the tables linked there (from 2021) and the SEP months'
+ * meetings tried under both addresses (unscheduled meetings have none: 3 and 15 Mar 2020).
+ */
+async function backfillSepHistory(sbUrl: string, sbKey: string, apply: boolean, fromYear: number, toYear: number) {
+  const thisYear = new Date().getUTCFullYear();
+  if (!Number.isInteger(fromYear) || !Number.isInteger(toYear) || fromYear < FED_HISTORY_FIRST_YEAR || toYear > thisYear || fromYear > toYear) {
+    throw new Error(`years must be between ${FED_HISTORY_FIRST_YEAR} and this year`);
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const notes: string[] = [];
+  const pages = await Promise.all([
+    ...Array.from({ length: toYear - fromYear + 1 }, (_, i) => sf(fomcHistoricalUrl(fromYear + i), 20000)),
+    sf(FOMC_CALENDARS_URL, 20000),
+  ]);
+  const dates = new Set<string>();
+  for (const r of pages) if (r && r.ok) {
+    const html = await r.text();
+    for (const d of [...fomcDatesFrom(html).filter(isSepMonth), ...sepDatesFrom(html)]) {
+      const y = Number(d.slice(0, 4));
+      if (y >= fromYear && y <= toYear && `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` <= today) dates.add(d);
+    }
+  }
+  if (!dates.size) notes.push('no FOMC meetings found');
+  const hd = { 'Authorization': 'Bearer ' + sbKey, 'apikey': sbKey };
+  const storedResp = await fetch(`${sbUrl}/rest/v1/sentiment_items?select=item_date&bank=eq.FED&source=eq.FOMC%20SEP&limit=500`, { headers: hd });
+  if (!storedResp.ok) throw new Error(`could not read stored SEPs: ${storedResp.status}`);
+  const storedDates = new Set(((await storedResp.json()) as { item_date: string }[]).map(r => r.item_date));
+  const rows: Record<string, unknown>[] = [];
+  const items: Record<string, unknown>[] = [];
+  const todo = [...dates].sort().filter(d8 => {
+    const iso = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6, 8)}`;
+    if (storedDates.has(iso)) { rows.push({ date: iso, status: 'stored already' }); return false; }
+    return true;
+  });
+  for (let i = 0; i < todo.length; i += 6) {
+    const batch = todo.slice(i, i + 6);
+    const got = await Promise.all(batch.map(fetchSepTable));
+    batch.forEach((d8, j) => {
+      const iso = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6, 8)}`;
+      const g = got[j];
+      if (!g) { rows.push({ date: iso, status: 'no SEP table (none published, or the page could not be read)' }); return; }
+      if (!g.table.previous.fed_funds.length) { rows.push({ date: iso, status: 'table without the previous projections: not scored' }); return; }
+      const f = sepScoreFields(g.table, ['layer1:policy', 'backfill:sep-history']);
+      rows.push({ date: iso, title: sepTitle(d8), score: f.net_score, reasons: f.reasons.filter(x => x.startsWith('sep_delta:')).map(x => x.slice(10)), status: 'new' });
+      items.push({
+        bank: 'FED', source: 'FOMC SEP', item_date: iso, title: sepTitle(d8), url: g.url, is_statistical: false,
+        hawk_pts: f.hawk_pts, dove_pts: f.dove_pts, net_score: f.net_score, label: f.label, word_count: g.words, reasons: f.reasons,
+        stat_metric: null, stat_value: null, stat_weight: 0,
+        policy_dimensions: { relevance: 'policy', sep_table: g.table, sep_score: SEP_SCORE_VERSION },
+      });
+    });
+  }
+  let saved = 0;
+  if (apply && items.length) {
+    const r = await fetch(sbUrl + '/rest/v1/sentiment_items?on_conflict=bank,source,title,item_date', {
+      method: 'POST', headers: { ...hd, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(items),
+    });
+    if (r.ok) saved = items.length; else notes.push(`persist error ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  }
+  rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return { mode: 'backfill-sep-history', apply, from_year: fromYear, to_year: toYear, notes, meetings: dates.size, to_add: items.length, saved, rows };
 }
 
 // ── Load existing scored items from DB to skip re-scoring ──
@@ -3567,7 +3507,7 @@ Deno.serve(async (req) => {
     const cs = co.toISOString().split('T')[0];
     const fk = Deno.env.get('FRED_API_KEY') || '';
     // Gemini remains available for scraping helpers (member-remark discovery, cross-language dedup,
-    // ECB URL fallback) and for SEP projections. It never scores other communications in frozen modes.
+    // ECB URL fallback). It never scores communications in frozen modes; SEPs are read from their tables (no AI).
     const aiKey = Deno.env.get('LOVABLE_API_KEY') || '';
     const sbUrl = Deno.env.get('SUPABASE_URL')!;
     const sbKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -3587,7 +3527,7 @@ Deno.serve(async (req) => {
 
     // Frozen-scorer backfill, paged: call repeatedly with the returned next_offset.
     //   { "mode": "rescore-frozen", "bank": "fed", "offset": 0, "apply": false }
-    if (['repair-transcripts', 'fix-misfiled', 'scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls', 'retag-relevance'].includes(body.mode)) {
+    if (['repair-transcripts', 'fix-misfiled', 'scoring-status', 'rescore-frozen', 'resolve-remarks', 'probe-member-sources', 'fed-speeches-report', 'bundesbank-check', 'text-signals', 'rebuild-dissents', 'recalibrate-history', 'backfill-ecb-history', 'backfill-fed-history', 'restore-stat-levels', 'backfill-fred', 'backfill-eurostat', 'redate-fomc-minutes', 'backfill-bis-history', 'backfill-fraser-history', 'record-edge-calls', 'retag-relevance', 'backfill-sep-history'].includes(body.mode)) {
       if (!(await isAdminRequest(req, sbUrl))) {
         return new Response(JSON.stringify({ error: 'admin only: sign in with an email listed in ADMIN_EMAILS' }), {
           status: 403, headers: { ...CH, 'Content-Type': 'application/json' },
@@ -3644,6 +3584,16 @@ Deno.serve(async (req) => {
     if (body.mode === 'restore-stat-levels') {
       try {
         return new Response(JSON.stringify(await restoreStatLevels(sbUrl, sbKey, body.apply === true)), { headers: { ...CH, 'Content-Type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
+      }
+    }
+    //   { "mode": "backfill-sep-history", "apply": false, "from_year": 2017, "to_year": 2024 }   (SEPs from the Fed's tables, no AI)
+    if (body.mode === 'backfill-sep-history') {
+      try {
+        const thisYear = new Date().getUTCFullYear();
+        const out = await backfillSepHistory(sbUrl, sbKey, body.apply === true, Number(body.from_year ?? FED_HISTORY_FIRST_YEAR), Number(body.to_year ?? thisYear));
+        return new Response(JSON.stringify(out), { headers: { ...CH, 'Content-Type': 'application/json' } });
       } catch (e) {
         return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...CH, 'Content-Type': 'application/json' } });
       }
@@ -3974,6 +3924,12 @@ Deno.serve(async (req) => {
       }
       await pruneDuplicateComms('FED', sbUrl, sbKey);
       await rescoreZeroPolicyDocs('FED', sbUrl, sbKey, aiKey);
+      // SEPs from their tables (no AI) before the index is stored, so a new SEP counts in it at once
+      try {
+        const sepResult = await runSepScoring(sbUrl, sbKey);
+        console.log(`SEP scoring: ${sepResult.sep} SEPs, updated ${sepResult.updated}${sepResult.unread.length ? `, unread ${sepResult.unread.join(', ')}` : ''}`);
+        result.sep = sepResult;
+      } catch (e) { console.error('SEP scoring error:', e); }
       const fedIndex = await storeIndex('FED', sbUrl, sbKey, persistHd);
       if (fedIndex) result.fed = fedIndex;
     }
@@ -4157,16 +4113,6 @@ Deno.serve(async (req) => {
       await rescoreZeroPolicyDocs('ECB', sbUrl, sbKey, aiKey);
       const ecbIndex = await storeIndex('ECB', sbUrl, sbKey, persistHd);
       if (ecbIndex) result.ecb = ecbIndex;
-    }
-
-    // Run SEP delta scoring (compare projections between meetings)
-    if (aiKey) {
-      try {
-        console.log('Running SEP delta scoring...');
-        const sepResult = await runSEPDeltaScoring(sbUrl, sbKey, aiKey);
-        console.log('SEP delta scoring: updated=' + sepResult.updated);
-        result.sep_delta = sepResult;
-      } catch (e) { console.error('SEP delta scoring error:', e); }
     }
 
     // Auto-trigger topic analysis and taxonomy classification for new items

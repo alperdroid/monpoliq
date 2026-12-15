@@ -33,7 +33,53 @@ const relevanceOf = (i: WeightableItem) => i.relevance ?? (i.policy_dimensions?.
  * blendedAggregate so every reader of the index agrees.
  */
 export const NOT_RATE_SETTERS = ['ECB Blog'];
-export const countsInIndex = (i: WeightableItem) => relevanceOf(i) !== 'macro-adjacent' && !NOT_RATE_SETTERS.includes(i.source);
+export const countsInIndex = (i: WeightableItem) => relevanceOf(i) !== 'macro-adjacent' && !NOT_RATE_SETTERS.includes(i.source)
+  && (i.is_statistical || !macroTitle(i.title || ''));
+
+// Title rule T2 (owner, Dec 2026): a communication whose title names financial stability, credit, bank lending, housing,
+// fiscal policy, debt, tariffs, trade or energy prices and no policy or operational subject leaves the index, whatever its
+// body says. Walk-forward 2018–2026: our model 0.3221 → 0.3209 Brier, better in both periods, t −2.06. A copy of
+// titleNamesMacroSubject and its patterns in supabase/functions/_shared/relevance-filter.ts (Layer 1's lists; kept equal
+// by src/test/index-relevance.test.ts). Applied here, not to the stored tag: the frozen edge models read the tags as before.
+export const TITLE_MACRO = /financial stability|credit|bank lending|housing market|fiscal|debt|tariff|trade|energy pric/i;
+export const TITLE_POLICY = [
+  /monetary policy|policy (stance|decision|statement|rate)|interest rate|rate (cut|hike|path|decision)/i,
+  /inflation|disinflation|price stability|hicp|cpi|pce|wage growth/i,
+  /fomc|governing council|deposit facility|federal funds|refinancing operation/i,
+  /minutes|account of the monetary policy|press conference|projections|forecast/i,
+  /forward guidance|restrictive|accommodative|neutral rate|r-?star|data-?dependent/i,
+  /labour market|labor market|unemployment|recession|growth outlook|output gap/i,
+  /quantitative (easing|tightening)|asset purchase|app |pepp|balance sheet reduction/i,
+];
+export const TITLE_OPERATIONAL = [
+  /digital euro|digital dollar|central bank digital/i,
+  /payment(s)? system|target2|t2s|tips|instant payment|sepa|fedwire|fednow|check clearing/i,
+  /banknote|coin|counterfeit|currency circulation|cash cycle/i,
+  /supervis|ssm |single supervisory|prudential|resolution (board|planning)|stress test methodolog/i,
+  /appoint|nominat|resign|retire|obituar|in memoriam|award|prize|honou?r/i,
+  /call for papers|conference (announcement|programme)|vacanc|recruitment|internship/i,
+  /working paper series|occasional paper|technical note|methodolog(y|ical) (note|change)/i,
+  /website|newsletter|podcast episode announcement|social media/i,
+  /enforcement action|consent order|civil money penalty|banking application/i,
+  /financial literacy|school competition|museum|open day|anniversar/i,
+  /statistical (release calendar|revision policy)|data dictionary|reporting requirement/i,
+];
+const titleBody = (t: string) =>
+  /^[^:]{3,60}:\s+/.test(t) ? t.replace(/^[^:]{3,60}:\s+/, '') : /^[A-Z][\p{L}'-]+,\s+/u.test(t) ? t.replace(/^[A-Z][\p{L}'-]+,\s+/u, '') : t;
+export function titleNamesMacroSubject(title: string): boolean {
+  const t = titleBody(title || '');
+  return TITLE_MACRO.test(t) && !TITLE_POLICY.some(p => p.test(t)) && !TITLE_OPERATIONAL.some(p => p.test(t));
+}
+const macroTitleSeen = new Map<string, boolean>();
+function macroTitle(title: string): boolean {
+  let v = macroTitleSeen.get(title);
+  if (v === undefined) {
+    if (macroTitleSeen.size > 50000) macroTitleSeen.clear();
+    v = titleNamesMacroSubject(title);
+    macroTitleSeen.set(title, v);
+  }
+  return v;
+}
 
 const DAY = 86400000;
 const daysBetween = (a: Date, b: Date) => (a.getTime() - b.getTime()) / DAY;
@@ -92,13 +138,22 @@ export function tierMultiplier(source: string, title: string): number {
   return TIER_MULTIPLIER[documentTier(source, title)];
 }
 
+/** The SEP counts as two statements (owner, Dec 2026, with its dot-heavier score; mirrors the backend file). */
+export const SEP_WEIGHT = 2;
+const SEP_DOC = /fomc sep|summary of economic projections/i;
+
+/** A communication's document weight: its tier's multiplier, ×SEP_WEIGHT for the SEP. */
+export function documentWeight(source: string, title: string): number {
+  return tierMultiplier(source, title) * (SEP_DOC.test(`${source} ${title}`) ? SEP_WEIGHT : 1);
+}
+
 export function itemWeight(it: WeightableItem, halfLifeDays: number, now: Date = new Date()): number {
   const decay = decayWeight(it.item_date, halfLifeDays, now);
   if (it.is_statistical) {
     const w = it.stat_weight && it.stat_weight > 0 ? Math.min(3, it.stat_weight) / 2 : 0.5;
     return decay * w;
   }
-  return decay * tierMultiplier(it.source || '', it.title || '');
+  return decay * documentWeight(it.source || '', it.title || '');
 }
 
 export function sentimentLabel(avg: number): string {

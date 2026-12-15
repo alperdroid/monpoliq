@@ -1,5 +1,7 @@
 // Run: deno run --allow-read supabase/functions/_shared/tests/sep_tables_test.ts
-import { parseSepTable, sepDeltas, scoreSepDeltas } from '../sep-tables.ts';
+import {
+  parseSepTable, sepDeltas, scoreSepDeltas, scoreSepTable, sepTableUrls, sepDatesFrom, sepTitle, sepDate8, isSepMonth, SEP_SCORE_OPTIONS,
+} from '../sep-tables.ts';
 
 let pass = 0, total = 0;
 const check = (name: string, ok: boolean, detail = '') => { total++; pass += +ok; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' | ' + detail : ''}`); };
@@ -18,5 +20,13 @@ const mar = parseSepTable(read('./sep_fixture_2017_03.html'))!;
 check('Mar 2017: three years and the longer run, previous = December', mar.columns.join() === '2017,2018,2019,Longer run' && mar.previousLabel === 'December projection');
 check('Mar 2017: dots 1.4/2.1/3.0/3.0 against 1.4/2.1/2.9/3.0', mar.current.fed_funds.join('/') === '1.4/2.1/3/3' && mar.previous.fed_funds.join('/') === '1.4/2.1/2.9/3');
 check('a page without a table reads as nothing', parseSepTable('<html><body>Page not found</body></html>') === null);
+
+
+// the published score (owner, Dec 2026): the dots twice, plus the year after next
+check('published score: dots ×2 and the year after next (Dec 2026 +0.373)', SEP_SCORE_OPTIONS.dotWeight === 2 && SEP_SCORE_OPTIONS.yearAfter === true && scoreSepTable(dec).score === 0.373, String(scoreSepTable(dec).score));
+check('both addresses the Fed has used (fomcprojtable20220316.htm)', sepTableUrls('20220316').join(' ').includes('fomcprojtabl20220316.htm') && sepTableUrls('20220316')[1].endsWith('fomcprojtable20220316.htm'));
+check('SEP dates from a calendar page, either spelling', sepDatesFrom('<a href="/monetarypolicy/fomcprojtabl20210317.htm"> <a href="/monetarypolicy/fomcprojtable20220316.htm"> <a href="x/fomcprojtabl20210317.htm">').join() === '20210317,20220316');
+check('the stored title and back', sepTitle('20261209') === 'FOMC Summary of Economic Projections — 12/09/2026' && sepDate8(sepTitle('20261209')) === '20261209');
+check('SEP months only', isSepMonth('20261209') && isSepMonth('20200315') && !isSepMonth('20261028'));
 
 console.log(`${pass}/${total} passed`); if (pass !== total) Deno.exit(1);

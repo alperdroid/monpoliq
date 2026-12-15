@@ -26,7 +26,7 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   with the result in policy_dimensions.source_resolution. Unverified remarks keep the AI summary, get no URL and
   are marked verified:false. Never score a remark from an unverified URL. Admin mode: resolve-remarks.
 - Gemini is allowed ONLY for: scraping/discovery (member-remark search,
-  cross-language dedup, ECB URL fallback) and SEP projections (isSepDoc path + SEP delta scoring).
+  cross-language dedup, ECB URL fallback). SEPs are read from the Fed's own table, no AI (Dec 2026, below).
   Never route other communications to scoreWithGemini(). Every Gemini call goes through _shared/ai.ts
   (aiToolCall, or aiChatCompletions for OpenAI-style bodies): Google's Gemini API when GEMINI_API_KEY is set,
   else Lovable's gateway (LOVABLE_API_KEY). Never call the gateway URL directly.
@@ -176,11 +176,16 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   A "monetary…a" page counts as an FOMC statement only if it records the vote (isFomcStatementText), else a facility
   or strategy release would be read as a hold. It also reads Board members' testimony to Congress (/newsevents/<year>-
   testimony.htm, parseFedTestimonyPage; this year from the testimony feed, kept only when the page's speaker links a Board
-  biography: staff are left out), as "Name: Title", source 'Fed Testimony'. SEP tables are not backfilled (_shared/sep-tables.ts, Dec 2026, reads any SEP table 2017–2026 from the Fed's page, no AI:
-  the same layout every year, the previous SEP's medians on the same page; tests/sep_tables_test.ts; not yet wired into the
-  scrape, which still has Gemini read the table). Weight test (Dec 2026, all 38 SEPs 2017–2026, our model walk-forward):
-  today's SEP score and weight 0.3226; a bigger SEP weight (2×, 3× a statement) or a dot-heavier score (dots ×2 + the year
-  after; the dots alone) were all slightly worse, 0.3227–0.3244 (dots alone at 3×: t 2.17); regional
+  biography: staff are left out), as "Name: Title", source 'Fed Testimony'. SEPs (Dec 2026): _shared/sep-tables.ts reads any SEP table 2017–2026 from the Fed's page, no AI (the same layout every
+  year, the previous SEP's medians on the same page; the 16 Mar 2022 table is at fomcprojtable…, sepTableUrls tries both;
+  tests/sep_tables_test.ts). The scrape stores a new SEP at 0 and runSepScoring scores every stored SEP from its table before
+  the FED index is stored (the table kept in policy_dimensions.sep_table; a new SEP_SCORE_VERSION re-scores them all); the
+  Gemini read of the table was removed. History: mode 'backfill-sep-history' (admin; dry run unless apply; from_year/to_year,
+  default 2017 to this year; rows tagged backfill:sep-history; Admin "SEP history"): only Mar 2025 on was stored. Weights
+  (owner, Dec 2026, "moderate"): the dots count twice and the dot for the year after next is added (SEP_SCORE_OPTIONS), and an
+  SEP counts as two statements (SEP_WEIGHT, documentWeight() in BOTH scoring-weights files). Weight test before (all 38 SEPs
+  then found 2017–2026, our model walk-forward): today's 0.3226; dots ×2 + year after at 2× a statement 0.3232 (t 1.19); the
+  dots alone at 3× 0.3244 (t 2.17, worse): every heavier option slightly worse, within noise for the moderate one. Regional
   presidents come from BIS (New York) and FRASER (below). Rows tagged backfill:fed-history. Former Board members are in
   the roster with since/until (since = joined the committee). Dec 2026: the 3 Mar 2020 (unscheduled) statement is not stored
   though the page is listed and passes isFomcStatementText: re-run 2020.
@@ -274,7 +279,12 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   "Continuous Improvement in Financial Stability Analysis" counted at −0.29). T1, Layer 1's whole MACRO_ADJACENT list on the
   title (166 scored rows): 0.3221 → 0.3204, t −1.63; T2, its first pattern only (financial stability, credit, bank lending,
   housing, fiscal, debt, tariffs, trade, energy prices; 119 rows): 0.3209, t −2.06, both periods: passes narrowly, two variants
-  tried. Not applied: the owner's call.
+  tried. T2 applied Dec 2026 at the owner's request: titleNamesMacroSubject() in _shared/relevance-filter.ts, used by
+  countsInIndex() in BOTH scoring-weights files (the browser file carries a copy of the patterns, kept equal by
+  src/test/index-relevance.test.ts). The stored tag is not changed, so the frozen edge models (policyItems reads the tag)
+  and the tone shifts read what they did. With the moderate SEP weights (Dec 15 data, 144 meetings): our model 0.3221 →
+  0.3211 with the SEPs as stored (t −1.86), 0.3223 with the SEP history added (old code on that history 0.3226, t −0.41);
+  index today Fed 0.272 → 0.301, ECB 0.351 → 0.363.
 - Do not change weights, tiers, decay (communications), the 10% speaker cap or the policy anchor
   (supabase/functions/_shared/scoring-weights.ts, src/lib/scoring-weights.ts). Exception decided by the owner, Nov 2026:
   the anchor half-life is 60 days (was 120) in BOTH files, the value that predicted decisions best walk-forward.
@@ -292,7 +302,9 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   (sentiment-analysis loadAllItemsForAggregation, check-alerts, monetary-intelligence) select
   relevance:policy_dimensions->>relevance (src/test/index-relevance.test.ts). Also left out (owner, Dec 2026): sources that are
   not rate-setters, NOT_RATE_SETTERS = ['ECB Blog'] (mostly staff economists; the ECB history backfill never stored the blog,
-  so the live index and its history now match; ECB index 0.249 → 0.255 that day, 9 posts in the window).
+  so the live index and its history now match; ECB index 0.249 → 0.255 that day, 9 posts in the window). Also left out
+  (owner, Dec 2026): title rule T2 (above). Exception decided by the owner, Dec 2026: an SEP weighs twice a statement
+  (SEP_WEIGHT = 2, documentWeight(); above).
 - After every Fed/ECB decision, record its bps in src/data/meeting-schedule.ts AND POLICY_ACTIONS in
   _shared/scoring-weights.ts (data, not weights): they feed the rate facts in the predictions prompt (currentPolicyRate()),
   the fitted model's last move and rate-action input, and the edge models' rate-action input (no longer the published
@@ -372,4 +384,4 @@ deno run --allow-read supabase/functions/_shared/tests/speech_twins_test.ts     
 deno run --allow-read supabase/functions/_shared/tests/retag_test.ts              (13/13)
 deno run --allow-read supabase/functions/_shared/tests/canonical_url_test.ts       (7/7)
 deno run --allow-read supabase/functions/_shared/tests/misfiled_test.ts           (9/9)
-deno run --allow-read supabase/functions/_shared/tests/sep_tables_test.ts         (9/9)
+deno run --allow-read supabase/functions/_shared/tests/sep_tables_test.ts         (14/14)
