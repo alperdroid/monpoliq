@@ -43,6 +43,7 @@ import {
 } from '../_shared/fed-history.ts';
 import { speechTwins, twinKey, bodyKey, speechParts, urlCopies } from '../_shared/speech-twins.ts';
 import { canonicalUrl } from '../_shared/canonical-url.ts';
+import { adminKeyMatches, ADMIN_KEY_HEADER } from '../_shared/admin-key.ts';
 import {
   parseSepTable, scoreSepTable, sepTableUrls, sepDatesFrom, sepTitle, sepDate8, isSepMonth, SEP_SCORE_VERSION, type SepTable,
 } from '../_shared/sep-tables.ts';
@@ -3430,7 +3431,9 @@ async function backfillHistory(bank: 'FED' | 'ECB', year: number, sbUrl: string,
 // This function is deployed with verify_jwt = false, so anyone can call it. Modes that
 // overwrite stored scores require a signed-in user whose email is listed in the
 // ADMIN_EMAILS secret (comma-separated). If ADMIN_EMAILS is not set, nobody is admin.
+// Or the header x-admin-key equal to the ADMIN_API_KEY secret (_shared/admin-key.ts; maintenance from outside a browser).
 async function isAdminRequest(req: Request, sbUrl: string): Promise<boolean> {
+  if (adminKeyMatches(req.headers.get(ADMIN_KEY_HEADER), Deno.env.get('ADMIN_API_KEY'))) return true;
   const admins = (Deno.env.get('ADMIN_EMAILS') || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
   if (!admins.length) return false;
   const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');

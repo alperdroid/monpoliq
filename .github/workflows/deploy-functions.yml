@@ -1,10 +1,21 @@
 name: Deploy Edge Functions
 
+# Every merge to main that touches the functions deploys all of them: they share _shared/ (scoring weights, the
+# relevance filter, market data), so deploying only the one that changed left the others on old code.
+# Needs the repository secret SUPABASE_ACCESS_TOKEN (a Supabase personal access token with access to the project).
+# Each function's verify_jwt comes from supabase/config.toml.
+
 on:
   push:
     branches: [main]
     paths:
       - "supabase/functions/**"
+      - "supabase/config.toml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-functions
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -16,9 +27,16 @@ jobs:
         with:
           version: latest
 
-      - name: Deploy changed functions
+      - name: Check the access token
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
-          supabase link --project-ref xkmthvuvfscqqkiqkayy
-          supabase functions deploy sentiment-analysis --no-verify-jwt
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::error::The repository secret SUPABASE_ACCESS_TOKEN is not set (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - name: Deploy every function
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase functions deploy --project-ref xkmthvuvfscqqkiqkayy

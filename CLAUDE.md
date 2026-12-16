@@ -351,7 +351,16 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   ADMIN_EMAILS: comma-separated emails allowed to run maintenance modes.
 - sentiment-analysis has verify_jwt = false: any mode that writes data must check isAdminRequest(). Every mode but the
   read-only 'text-signals-access' is in the admin list (tests/modes_test.ts checks it); 'repair-transcripts', which rescores
-  stored documents, ran before the check until Dec 2026.
+  stored documents, ran before the check until Dec 2026. isAdminRequest also accepts the header x-admin-key equal to the
+  function secret ADMIN_API_KEY (_shared/admin-key.ts, Dec 2026, owner: maintenance from a Claude Code session; at least 32
+  characters, constant-time compare, never logged; tests/admin_key_test.ts). In a Claude Code cloud session the key is a
+  network secret for xkmthvuvfscqqkiqkayy.supabase.co (header x-admin-key), added by the proxy: send a dummy value. Dry runs
+  are free to run; ask the owner before any apply.
+- Deploys: .github/workflows/deploy-functions.yml deploys every edge function (they share _shared/) on each push to main
+  that touches supabase/functions or config.toml, and on demand (workflow_dispatch). It needs the repository secret
+  SUPABASE_ACCESS_TOKEN; until Dec 2026 that secret was empty and every run failed (the function was deployed otherwise).
+  After a merge, check the run (gh api repos/alperdroid/monpoliq/actions/runs) and that the live function knows the new
+  modes ('text-signals-access' returns them).
 - sentiment-analysis refuses modes it does not know (_shared/modes.ts KNOWN_MODES, unknownModeError); only a request
   without a mode (or 'scrape') runs the scrape. Add every new mode to KNOWN_MODES (tests/modes_test.ts checks it).
   Before this guard an Admin button for a not-yet-deployed mode ran the old scrape instead. 'text-signals-access'
@@ -385,3 +394,4 @@ deno run --allow-read supabase/functions/_shared/tests/retag_test.ts            
 deno run --allow-read supabase/functions/_shared/tests/canonical_url_test.ts       (7/7)
 deno run --allow-read supabase/functions/_shared/tests/misfiled_test.ts           (9/9)
 deno run --allow-read supabase/functions/_shared/tests/sep_tables_test.ts         (14/14)
+deno run --allow-read supabase/functions/_shared/tests/admin_key_test.ts          (10/10)
