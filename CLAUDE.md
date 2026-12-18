@@ -10,6 +10,15 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   supabase/functions/_shared/frozen-scorer.ts + frozen_scorer_bundle.json + frozen_decision_bundle.json.
   **Never edit, reformat or regenerate these files.** Any change alters scores.
   A deliberate model change means a new bundle version and a full history rescore.
+  Tried Dec 2026 (owner, after the MPSI paper, SSRN 6859459: keywords 70% + FinBERT 30%, judged by correlation with the
+  funds-rate level): the public Fed stance model gtfintechlab/model_federal_reserve_system_stance_label (RoBERTa-large on
+  labelled FOMC minutes sentences; CC BY-NC-SA, non-commercial) on the 1,114 Fed communications that count in the index
+  (77,841 policy-relevant sentences, the frozen scorer's own split; (hawkish − dovish)/(hawkish + dovish + neutral), mapped
+  onto our scale on 2017 only). It agrees with ours (r 0.69; minutes 0.86) but our model got worse: 0.3209 → 0.3263 replacing
+  ours, 0.3264 keeping the statements' decision reading, 0.3234 averaged (worse in 2018–22, 0.367 → 0.365 in 2023–26; t +0.4
+  to +0.6). Monthly tone (statements, minutes, Chair) against the next 6 months' rate change: ours 0.59, the model 0.47
+  (2017–2026); against the rate level both ~0.35 (2020–25). Not adopted. A level correlation rewards lagging the rate (the
+  rate 6 months earlier scores 0.88); judge tone on what comes next.
 - Rate-decision documents (FOMC statement, ECB "Monetary policy decisions"; see isDecisionDoc() in
   sentiment-analysis/index.ts) are scored as action + words (decision-v1.0): the decision is read from
   the text and sets the base score; the other sentences, normalised on the statement genre, move it.
