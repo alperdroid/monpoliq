@@ -44,6 +44,7 @@ import {
 import { speechTwins, twinKey, bodyKey, speechParts, urlCopies } from '../_shared/speech-twins.ts';
 import { canonicalUrl } from '../_shared/canonical-url.ts';
 import { adminKeyMatches, ADMIN_KEY_HEADER } from '../_shared/admin-key.ts';
+import { stripControlChars } from '../_shared/text-clean.ts';
 import {
   parseSepTable, scoreSepTable, sepTableUrls, sepDatesFrom, sepTitle, sepDate8, isSepMonth, SEP_SCORE_VERSION, type SepTable,
 } from '../_shared/sep-tables.ts';
@@ -317,21 +318,23 @@ export async function extractPdfText(bytes: Uint8Array): Promise<string> {
     if (inflated) pages.push(inflated);
     re.lastIndex = end + 'endstream'.length; // skip past the keyword's own "stream"
   }
-  // Fall back to the uncompressed literals only if nothing inflated at all.
-  if (pages.length === 0) return showTextOf(raw).replace(/[^\S\f]+/g, ' ').trim();
+  // Fall back to the uncompressed literals only if nothing inflated at all. Control characters out (text-clean.ts):
+  // two-byte fonts read as "\u0000T\u0000h…", and Postgres refuses \u0000.
+  const clean = (p: string) => stripControlChars(showTextOf(p)).replace(/[^\S\f]+/g, ' ').trim();
+  if (pages.length === 0) return clean(raw);
   // Keep only the streams that decode to prose. A PDF also carries font tables
   // and image data as streams; dropping them means the surviving blocks line up
   // with the document's real pages, so PAGE_SEP (\f) yields a citable page
   // number for every quote instead of an opaque character offset.
   const prose = pages
-    .map(p => showTextOf(p).replace(/[^\S\f]+/g, ' ').trim())
+    .map(clean)
     .filter(p => {
       if (p.length < 40) return false;
       const words = p.split(/\s+/).filter(w => w.length > 1);
       if (words.length < 12) return false;
       return (p.match(/[A-Za-z ]/g) || []).length / p.length > 0.75;
     });
-  return (prose.length > 0 ? prose : pages.map(p => showTextOf(p).replace(/[^\S\f]+/g, ' ').trim()).filter(Boolean))
+  return (prose.length > 0 ? prose : pages.map(clean).filter(Boolean))
     .join(PAGE_SEP);
 }
 
@@ -518,7 +521,7 @@ async function fetchPageText(url: string): Promise<string> {
     if (isPdf) {
       text = await extractPdfText(raw);
     } else {
-      text = extractText(new TextDecoder().decode(raw));
+      text = stripControlChars(extractText(new TextDecoder().decode(raw)));
     }
     // Register how this exact text version was produced so the score written
     // from it can cite the fetch, the reader and the parser settings used.

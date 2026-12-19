@@ -179,6 +179,10 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   Jan and Mar 2017 press conferences and three 2017 accounts had been missed), and the Jan and Mar 2017 decisions, absent
   from the decisions page, are ECB_UNLISTED_DECISIONS (pr170119/pr170309). Re-run 2017 and 2022 (9 Jun 2022 decision and
   press conference were missed by the first run; the pages are listed and load).
+  Extracted text has control characters removed (stripControlChars, _shared/text-clean.ts; in extractPdfText and
+  fetchPageText): PDFs with two-byte fonts (ECB slide decks) read as "\u0000T\u0000h…", Postgres refuses \u0000, and rows
+  are written in batches, so one such document failed its whole batch silently (Dec 2026: Lane's 25 May 2022 slides, 763
+  NULs, kept four other ECB 2022 documents out until they were stored one by one; tests/text_clean_test.ts).
 - Fed history (2017 on) comes from mode 'backfill-fed-history' (same routine, backfillHistory(); _shared/fed-history.ts):
   Board speeches from /newsevents/<year>-speeches.htm (live "Surname, Title" form) and, per FOMC meeting
   (fomchistorical<year> / fomccalendars), the statement, minutes and press-conference transcript at the live URLs.
@@ -404,3 +408,4 @@ deno run --allow-read supabase/functions/_shared/tests/canonical_url_test.ts    
 deno run --allow-read supabase/functions/_shared/tests/misfiled_test.ts           (9/9)
 deno run --allow-read supabase/functions/_shared/tests/sep_tables_test.ts         (14/14)
 deno run --allow-read supabase/functions/_shared/tests/admin_key_test.ts          (10/10)
+deno run --allow-read supabase/functions/_shared/tests/text_clean_test.ts         (6/6)
