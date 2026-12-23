@@ -369,11 +369,14 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   characters, constant-time compare, never logged; tests/admin_key_test.ts). In a Claude Code cloud session the key is a
   network secret for xkmthvuvfscqqkiqkayy.supabase.co (header x-admin-key), added by the proxy: send a dummy value. Dry runs
   are free to run; ask the owner before any apply.
-- Deploys: .github/workflows/deploy-functions.yml deploys every edge function (they share _shared/) on each push to main
-  that touches supabase/functions or config.toml, and on demand (workflow_dispatch). It needs the repository secret
-  SUPABASE_ACCESS_TOKEN; until Dec 2026 that secret was empty and every run failed (the function was deployed otherwise).
-  After a merge, check the run (gh api repos/alperdroid/monpoliq/actions/runs) and that the live function knows the new
-  modes ('text-signals-access' returns them).
+- Deploys: the backend is Lovable Cloud (project xkmthvuvfscqqkiqkayy), owned by Lovable: no Supabase dashboard, no
+  access token, no API. Edge functions are deployed only by the owner asking Lovable in the project chat ("Deploy all edge
+  functions"); Lovable does not deploy them when commits sync from GitHub. A Claude Code session cannot deploy. After a
+  merge that changes supabase/functions, tell the owner it needs that deploy, then check the live function before running
+  anything against it: 'text-signals-access' (read-only) returns `modes` and `can_recompute` (true = the admin key is
+  accepted). .github/workflows/deploy-functions.yml is off (manual only; it needs SUPABASE_ACCESS_TOKEN, which a Lovable
+  Cloud project cannot have); kept for a move to the owner's own Supabase project, which the owner declined in Dec 2026
+  (a manual migration: database export with users, secrets, sign-in settings; one-way).
 - sentiment-analysis refuses modes it does not know (_shared/modes.ts KNOWN_MODES, unknownModeError); only a request
   without a mode (or 'scrape') runs the scrape. Add every new mode to KNOWN_MODES (tests/modes_test.ts checks it).
   Before this guard an Admin button for a not-yet-deployed mode ran the old scrape instead. 'text-signals-access'

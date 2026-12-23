@@ -1,21 +1,18 @@
 name: Deploy Edge Functions
 
-# Every merge to main that touches the functions deploys all of them: they share _shared/ (scoring weights, the
-# relevance filter, market data), so deploying only the one that changed left the others on old code.
-# Needs the repository secret SUPABASE_ACCESS_TOKEN (a Supabase personal access token with access to the project).
-# Each function's verify_jwt comes from supabase/config.toml.
+# OFF (Dec 2026, owner's choice): this project's backend is Lovable Cloud, which Lovable owns, so there is no Supabase
+# access token and this job cannot deploy. Edge functions are deployed by asking Lovable in the project chat ("Deploy all
+# edge functions"). Kept, manual only, for the day the backend moves to a Supabase project of the owner's: then add the
+# repository secret SUPABASE_ACCESS_TOKEN and restore the push trigger below.
+#
+#   push:
+#     branches: [main]
+#     paths:
+#       - "supabase/functions/**"
+#       - "supabase/config.toml"
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "supabase/functions/**"
-      - "supabase/config.toml"
   workflow_dispatch:
-
-concurrency:
-  group: deploy-functions
-  cancel-in-progress: false
 
 jobs:
   deploy:
