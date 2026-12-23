@@ -1,0 +1,37 @@
+name: Daily scrape
+
+# Starts the scrape every day, as the refresh button on the Communications page does: the Fed, then the ECB (one call
+# each, as the page sends them). Before Dec 2026 nothing ran it on a schedule, so the data stopped whenever nobody pressed
+# refresh (18–23 Dec 2026). 21:41 UTC: after the FOMC statement (19:00 UTC), ECB releases and the day's data releases.
+# The address and the publishable key are the public ones in .env. Needs no deploy. GitHub pauses scheduled workflows
+# after 60 days without activity in the repository; re-enable it under Actions if that happens.
+
+on:
+  schedule:
+    - cron: "41 21 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: daily-scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scrape the Fed, then the ECB
+        run: |
+          set -a; . ./.env; set +a
+          fail=0
+          for bank in FED ECB; do
+            code=$(curl -s -o out.json -w '%{http_code}' -m 900 -X POST "$VITE_SUPABASE_URL/functions/v1/sentiment-analysis" \
+              -H "Authorization: Bearer $VITE_SUPABASE_PUBLISHABLE_KEY" -H "apikey: $VITE_SUPABASE_PUBLISHABLE_KEY" \
+              -H "Content-Type: application/json" -d "{\"bank\":\"$bank\",\"days\":365}") || code="curl error $?"
+            echo "$bank: HTTP $code"
+            head -c 800 out.json 2>/dev/null; echo
+            [ "$code" = "200" ] || fail=1
+          done
+          exit $fail

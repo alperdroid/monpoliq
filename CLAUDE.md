@@ -369,6 +369,11 @@ supabase/functions/. The project was built with Lovable and syncs with GitHub.
   characters, constant-time compare, never logged; tests/admin_key_test.ts). In a Claude Code cloud session the key is a
   network secret for xkmthvuvfscqqkiqkayy.supabase.co (header x-admin-key), added by the proxy: send a dummy value. Dry runs
   are free to run; ask the owner before any apply.
+- The scrape runs daily at 21:41 UTC from .github/workflows/daily-scrape.yml (Dec 2026): one call per bank (FED, then ECB;
+  {bank, days: 365}), as the Communications page's refresh button sends them, with the public address and key from .env; no
+  deploy needed, and workflow_dispatch starts it by hand. Before it, the scrape ran only when someone pressed refresh
+  (Communications or Statistical Data), so nothing was stored from 18 to 23 Dec 2026. Check its runs with
+  gh api repos/alperdroid/monpoliq/actions/runs; GitHub pauses scheduled workflows after 60 days without repository activity.
 - Deploys: the backend is Lovable Cloud (project xkmthvuvfscqqkiqkayy), owned by Lovable: no Supabase dashboard, no
   access token, no API. Edge functions are deployed only by the owner asking Lovable in the project chat ("Deploy all edge
   functions"); Lovable does not deploy them when commits sync from GitHub. A Claude Code session cannot deploy. After a
